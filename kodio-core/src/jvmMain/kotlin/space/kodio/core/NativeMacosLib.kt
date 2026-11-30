@@ -15,7 +15,8 @@ import java.lang.invoke.MethodHandle
  * only as a **statement** (not as the last expression of a Kotlin lambda): otherwise
  * the call site is typed as returning `Object` and throws [WrongMethodTypeException].
  */
-internal object NativeMacosLib {
+@InternalKodioApi
+object NativeMacosLib {
 
     val linker: Linker = Linker.nativeLinker()
     private val arena = Arena.ofShared()

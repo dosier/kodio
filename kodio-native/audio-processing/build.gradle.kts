@@ -27,6 +27,7 @@ kotlin {
         macosMain {
             dependencies {
                 implementation(project(":kodio-core"))
+                implementation(project(":kodio-recording"))
             }
         }
     }

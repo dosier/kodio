@@ -13,13 +13,14 @@ Kodio releases are tag-driven and automated via GitHub Actions. The full step-by
 3. Commit and push the version bump to `master`.
 4. Create and push a `vX.Y.Z` tag.
 5. Monitor `publish.yml` (CI matrix, GitHub Release, Maven Central publish).
-6. Verify all five artifacts on Maven Central.
+6. Verify all six artifacts on Maven Central.
 
 ## Published Artifacts
 
 | Module | Maven Coordinates |
 |--------|-------------------|
 | Core | `space.kodio:core` |
+| Recording | `space.kodio:recording` |
 | Compose | `space.kodio.extensions:compose` |
 | Compose Material3 | `space.kodio.extensions:compose-material3` |
 | Transcription | `space.kodio.extensions:transcription` |

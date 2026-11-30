@@ -2,11 +2,9 @@ package space.kodio.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import space.kodio.core.security.AudioPermissionManager
 import space.kodio.core.util.namedLogger
 import javax.sound.sampled.DataLine
 import javax.sound.sampled.SourceDataLine
-import javax.sound.sampled.TargetDataLine
 import javax.sound.sampled.AudioSystem as JavaSoundAudioSystem
 
 private val logger = namedLogger("AudioSystem")
@@ -61,33 +59,8 @@ internal fun isJavaSoundForced(): Boolean {
  * or on platforms that don't have native audio support (e.g., Windows, Linux).
  *
  * @see JvmAudioPlaybackSession for playback session implementation.
- * @see JvmAudioRecordingSession for recording session implementation.
  */
 internal object JvmAudioSystem : SystemAudioSystemImpl() {
-
-    override val permissionManager: AudioPermissionManager
-        get() = JvmAudioPermissionManager
-
-    /**
-     * Lists available audio input devices (microphones).
-     * It iterates through all system mixers and checks for TargetDataLine support.
-     */
-    override suspend fun listInputDevices(): List<AudioDevice.Input> = withContext(Dispatchers.IO) {
-        JavaSoundAudioSystem.getMixerInfo()
-            .map { JavaSoundAudioSystem.getMixer(it) }
-            .filter { it.isLineSupported(DataLine.Info(TargetDataLine::class.java, null)) }
-            .map { mixer ->
-                // For simplicity, we treat each mixer as one device.
-                // A more complex implementation could inspect individual lines.
-                val mixerInfo = mixer.mixerInfo
-                val supportedFormats = mixer.targetLineInfo.toCommonAudioFormats()
-                AudioDevice.Input(
-                    id = mixerInfo.name, // Using mixer name as a unique ID
-                    name = mixerInfo.description,
-                    formatSupport = toAudioFormatSupport(supportedFormats)
-                )
-            }
-    }
 
     /**
      * Lists available audio output devices (speakers).
@@ -107,15 +80,6 @@ internal object JvmAudioSystem : SystemAudioSystemImpl() {
                 )
             }
     }
-
-    override suspend fun createRecordingSession(
-        requestedDevice: AudioDevice.Input?,
-        requestedFormat: AudioFormat?,
-    ): AudioRecordingSession =
-        JvmAudioRecordingSession(
-            requestedDevice ?: listInputDevices().first(),
-            requestedFormat ?: DefaultJvmRecordingAudioFormat,
-        )
 
     override suspend fun createPlaybackSession(requestedDevice: AudioDevice.Output?): AudioPlaybackSession =
         JvmAudioPlaybackSession(requestedDevice ?: listOutputDevices().first())

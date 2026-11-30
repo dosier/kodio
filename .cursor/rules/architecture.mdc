@@ -14,7 +14,8 @@ alwaysApply: false
 
 | Module | Purpose | Package |
 |--------|---------|---------|
-| `kodio-core` | Core audio API (recording, playback, devices, formats, file I/O) | `space.kodio.core` |
+| `kodio-core` | Core audio API (playback, output devices, formats, file I/O) | `space.kodio.core` |
+| `kodio-recording` | Recording (`Recorder`, recording sessions, permission managers, input devices). Depends on `kodio-core` | `space.kodio.core` |
 | `kodio-extensions/compose` | Compose UI integration (`RecorderState`, `PlayerState`, `AudioWaveform`) | `space.kodio.compose` |
 | `kodio-extensions/compose-material3` | Material 3 audio UI components | `space.kodio.compose.material3` |
 | `kodio-extensions/ktor` | Ktor WebSocket streaming of `AudioFlow` | `space.kodio.extensions.ktor` |
@@ -54,6 +55,7 @@ src/
 - `Kodio.record()` / `Kodio.play()` are convenience one-shot methods
 - `Kodio.listInputDevices()` / `Kodio.listOutputDevices()`
 - `Kodio.microphonePermission` exposes permission state
+- The `Kodio` object is in `kodio-core`. `recorder`, `record`, `listInputDevices` and `microphonePermission` are extension functions in `kodio-recording`
 
 ### Layer 2: High-Level, `Recorder` / `Player`
 - Wraps sessions with simplified start/stop/toggle/release lifecycle
@@ -65,9 +67,10 @@ src/
 - State machines: `Idle → Recording → Stopped` / `Idle → Ready → Playing ⇄ Paused → Finished`
 - Exposes `StateFlow<State>` and `StateFlow<AudioFlow?>`
 
-### Layer 4: System, `AudioSystem` (expect/actual)
+### Layer 4: System, `AudioSystem` / `AudioRecordingSystem` (expect/actual)
 - Factory for sessions and device enumeration
-- `SystemAudioSystem` singleton per platform
+- `SystemAudioSystem` (playback, in `kodio-core`) and `SystemAudioRecordingSystem` (recording, in `kodio-recording`), one singleton each per platform
+- Helpers that `kodio-recording` needs from `kodio-core` are public behind `@InternalKodioApi`
 
 ## Key Types
 

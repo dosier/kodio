@@ -16,7 +16,7 @@ group = "space.kodio"
 
 kodioPublishing {
     artifactId = "core"
-    description = "A multiplatform library for audio recording and playback"
+    description = "A multiplatform library for audio playback, formats and file I/O"
 }
 
 kotlin {
@@ -61,6 +61,10 @@ kotlin {
     }
 
     sourceSets {
+        all {
+            languageSettings.optIn("space.kodio.core.InternalKodioApi")
+            languageSettings.optIn("kotlin.experimental.ExperimentalObjCRefinement")
+        }
         commonMain {
             dependencies {
                 implementation(libs.kotlinx.coroutines.core)
@@ -74,11 +78,6 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.test)
             }
         }
-        androidMain {
-            dependencies {
-                implementation(libs.androidx.core.ktx)
-            }
-        }
         @Suppress("unused")
         val webMain by getting {
             dependencies {
@@ -89,7 +88,6 @@ kotlin {
 }
 
 val nativeLibsDir = "space/kodio/core/natives"
-val nativePermissionsProject = project(":kodio-native:audio-permissions")
 val nativeProcessingProject = project(":kodio-native:audio-processing")
 
 // macOS native targets can only be cross-compiled on macOS hosts. On Linux/Windows
@@ -97,39 +95,19 @@ val nativeProcessingProject = project(":kodio-native:audio-processing")
 // the macOS dylib build. Skip those dependencies & copy steps when off-host.
 // See: https://github.com/dosier/kodio/issues/15
 val isMacOsHost = org.gradle.internal.os.OperatingSystem.current().isMacOsX
-val isWindowsHost = org.gradle.internal.os.OperatingSystem.current().isWindows
 
 tasks.named<Copy>("jvmProcessResources") {
     if (isMacOsHost) {
-        dependsOn(
-            nativePermissionsProject.tasks.named("macosArm64Binaries"),
-            nativeProcessingProject.tasks.named("macosArm64Binaries"),
-        )
-    }
-    if (isWindowsHost) {
-        dependsOn(nativePermissionsProject.tasks.named("mingwX64Binaries"))
+        dependsOn(nativeProcessingProject.tasks.named("macosArm64Binaries"))
     }
 
-    fun permissions(target: String) =
-        nativePermissionsProject.layout.buildDirectory.dir("bin/$target/audiopermissionsReleaseShared")
     fun processing(target: String) =
         nativeProcessingProject.layout.buildDirectory.dir("bin/$target/audioprocessingReleaseShared")
 
     if (isMacOsHost) {
-        from(permissions("macosArm64")) {
-            include("libaudiopermissions.dylib")
-            into("$nativeLibsDir/macos-aarch64")
-        }
         from(processing("macosArm64")) {
             include("libaudioprocessing.dylib")
             into("$nativeLibsDir/macos-aarch64")
         }
     }
-    if (isWindowsHost) {
-        from(permissions("mingwX64")) {
-            include("audiopermissions.dll")
-            into("$nativeLibsDir/windows-x86-64")
-        }
-    }
 }
-

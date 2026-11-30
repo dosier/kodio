@@ -4,23 +4,10 @@ import javax.sound.sampled.AudioFormat as JvmAudioFormat
 import javax.sound.sampled.DataLine
 import javax.sound.sampled.Line
 
-/* ---------- Defaults ---------- */
-
-internal val DefaultJvmRecordingAudioFormat = AudioFormat(
-    sampleRate = 44100,
-    channels = Channels.Mono,
-    encoding = SampleEncoding.PcmInt(
-        bitDepth = IntBitDepth.Sixteen,
-        endianness = Endianness.Little,
-        layout = SampleLayout.Interleaved,
-        signed = true,
-        packed = true
-    )
-)
-
 /* ---------- To JVM ---------- */
 
-internal fun AudioFormat.toJvmAudioFormat(): JvmAudioFormat {
+@InternalKodioApi
+fun AudioFormat.toJvmAudioFormat(): JvmAudioFormat {
     // JavaSound does not support planar buffers in a single line format
     val interleaved = when (val e = encoding) {
         is SampleEncoding.PcmInt   -> e.layout == SampleLayout.Interleaved
@@ -65,7 +52,8 @@ internal fun AudioFormat.toJvmAudioFormat(): JvmAudioFormat {
 
 /* ---------- From JVM (supported formats enumeration) ---------- */
 
-internal fun Array<Line.Info>.toCommonAudioFormats(): List<AudioFormat> =
+@InternalKodioApi
+fun Array<Line.Info>.toCommonAudioFormats(): List<AudioFormat> =
     filterIsInstance<DataLine.Info>()
         .flatMap { info ->
             info.formats.mapNotNull { jvm ->

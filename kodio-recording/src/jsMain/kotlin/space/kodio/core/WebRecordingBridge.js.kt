@@ -1,0 +1,74 @@
+package space.kodio.core
+
+import kotlin.js.JsAny
+import js.buffer.ArrayBufferLike
+import js.typedarrays.Float32Array
+import js.typedarrays.Int16Array
+import js.typedarrays.Int8Array
+import org.w3c.dom.url.URL
+import org.w3c.files.Blob
+import org.w3c.files.BlobPropertyBag
+import web.audio.AudioWorkletNode
+import web.audio.AudioWorkletProcessorName
+import web.audio.BaseAudioContext
+import web.mediastreams.MediaStreamConstraints
+import web.mediastreams.MediaTrackConstraints
+import web.permissions.PermissionDescriptor
+import web.permissions.PermissionName
+import web.permissions.microphone
+import kotlin.math.max
+import kotlin.math.min
+
+actual fun createCodeBlobUrl(code: String): String {
+    @Suppress("UNCHECKED_CAST_TO_EXTERNAL_INTERFACE")
+    val blob =  Blob(
+        blobParts = arrayOf(code),
+        options = BlobPropertyBag(type = "application/javascript")
+    )
+    return URL.createObjectURL(blob)
+}
+
+actual fun <B : ArrayBufferLike> Float32Array<B>.encodeAs16BitPcmByteArray(): ByteArray {
+    val pcm16 = Int16Array<B>(this.length)
+    for (i in 0 until this.length) {
+        val s = max(-1.0f, min(1.0f, this[i]))
+        pcm16[i] = (s * 32767.0f).toInt().toShort()
+    }
+    return pcm16.buffer.toByteArray()
+}
+
+private fun ArrayBufferLike.toByteArray(): ByteArray =
+    Int8Array(this).unsafeCast<ByteArray>()
+
+actual fun createMediaStreamConstraints(audio: MediaTrackConstraints): MediaStreamConstraints =
+    MediaStreamConstraints(audio = audio)
+
+actual fun createMediaTrackConstraints(
+    deviceId: String?,
+    sampleRate: Int?,
+    channelCount: Int?,
+    raw: Boolean,
+): MediaTrackConstraints =
+    newMediaTrackConstraints(
+        deviceId = deviceId?.takeIf { it.isNotEmpty() },
+        sampleRate = sampleRate,
+        channelCount = channelCount,
+        raw = raw,
+    )
+
+// raw = InputProcessing.Raw: turn off the browser's voice processing (echo
+// cancellation, noise suppression, auto gain). Otherwise leave the keys unset so
+// the browser defaults (processing on) apply. Plain booleans: unsupported keys
+// are simply ignored.
+@Suppress("UNUSED_PARAMETER")
+private fun newMediaTrackConstraints(deviceId: String?, sampleRate: Int?, channelCount: Int?, raw: Boolean): MediaTrackConstraints =
+    js("var c = {}; if (raw) { c.echoCancellation = false; c.noiseSuppression = false; c.autoGainControl = false; } if (deviceId != null) c.deviceId = { exact: deviceId }; if (sampleRate != null) c.sampleRate = { ideal: sampleRate }; if (channelCount != null) c.channelCount = { ideal: channelCount }; return c;")
+
+actual val microphonePermissionDescriptor: PermissionDescriptor =
+    PermissionDescriptor(PermissionName.microphone)
+
+@Suppress("UNCHECKED_CAST_TO_EXTERNAL_INTERFACE")
+actual fun createAudioWorkletNode(context: BaseAudioContext, name: String): AudioWorkletNode =
+    AudioWorkletNode(context, name.unsafeCast<AudioWorkletProcessorName>())
+
+internal actual fun createWorkletFlushMessage(): JsAny = "flush"

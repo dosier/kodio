@@ -9,16 +9,11 @@ import android.media.AudioFormat as AndroidAudioFormat
  * Platform default recording format on Android: 48 kHz, mono, signed 16-bit
  * little-endian interleaved PCM (same as [DefaultRecordingInt16]).
  *
- * Used when [AudioRecordingSession] is created without an explicit format.
+ * Used when a recording session (`kodio-recording`) is created without an explicit format.
  */
 val DefaultAndroidRecordingAudioFormat = DefaultRecordingInt16
 
 /* ---------------- Channel masks ---------------- */
-
-internal fun Channels.toAndroidChannelInMask(): Int = when (this) {
-    Channels.Mono   -> AndroidAudioFormat.CHANNEL_IN_MONO
-    Channels.Stereo -> AndroidAudioFormat.CHANNEL_IN_STEREO
-}
 
 internal fun Channels.toAndroidChannelOutMask(): Int = when (this) {
     Channels.Mono   -> AndroidAudioFormat.CHANNEL_OUT_MONO
@@ -74,18 +69,7 @@ internal fun AndroidAudioFormat.toCommonAudioFormat(): AudioFormat {
     )
 }
 
-/* ---------------- To Android -> input/output variants ---------------- */
-
-internal fun AudioFormat.toAndroidInputAudioFormat(): AndroidAudioFormat {
-    val enc = toAndroidEncoding()
-    ensureAndroidInterleaved(this)
-
-    return AndroidAudioFormat.Builder()
-        .setEncoding(enc)
-        .setSampleRate(sampleRate)
-        .setChannelMask(channels.toAndroidChannelInMask())
-        .build()
-}
+/* ---------------- To Android -> output variant ---------------- */
 
 internal fun AudioFormat.toAndroidOutputAudioFormat(): AndroidAudioFormat {
     val enc = toAndroidEncoding()
@@ -100,7 +84,8 @@ internal fun AudioFormat.toAndroidOutputAudioFormat(): AndroidAudioFormat {
 
 
 /** Map common format -> Android encoding (kept in one place). */
-internal fun AudioFormat.toAndroidEncoding(): Int = when (val e = encoding) {
+@InternalKodioApi
+fun AudioFormat.toAndroidEncoding(): Int = when (val e = encoding) {
     is SampleEncoding.PcmInt -> when (e.bitDepth) {
         IntBitDepth.Eight      -> AndroidAudioFormat.ENCODING_PCM_8BIT
         IntBitDepth.Sixteen    -> AndroidAudioFormat.ENCODING_PCM_16BIT

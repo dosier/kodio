@@ -58,18 +58,6 @@ class NativeMacosAudioSystemTest {
     }
 
     @Test
-    fun `should be able to list input devices`() {
-        runBlocking {
-            val devices = SystemAudioSystem.listInputDevices()
-            println("Found ${devices.size} input devices:")
-            devices.forEach { device ->
-                println("  - ${device.name} (${device.id})")
-            }
-            assertNotNull(devices)
-        }
-    }
-
-    @Test
     fun `should be able to list output devices`() {
         runBlocking {
             val devices = SystemAudioSystem.listOutputDevices()
