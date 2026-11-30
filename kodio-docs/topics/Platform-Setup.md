@@ -93,8 +93,9 @@ Mitigations that help in practice:
    The emulator bridge is a known weak link and is not representative of
    on-device capture.
 
-If the noise persists after the steps above, please attach a host-mic recording
-plus the emulator-recorded version to the GitHub issue so we can compare.
+If the noise persists after the steps above, please open a
+[new GitHub issue](https://github.com/dosier/kodio/issues/new) and attach a
+host-mic recording plus the emulator-recorded version so we can compare.
 
 ## iOS {id="ios"}
 
