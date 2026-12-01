@@ -711,10 +711,7 @@ private fun TechnicalBlock(
         SampleMetaRow("sample_rate", formatSampleRate(metadata.sampleRate))
         SampleMetaRow(
             "channels",
-            when (metadata.channels) {
-                Channels.Mono -> "mono"
-                Channels.Stereo -> "stereo"
-            },
+            channelsLabel(metadata.channels).lowercase(),
         )
         SampleMetaRow("duration", formatDurationShort(metadata.duration))
         when (val enc = metadata.encoding) {

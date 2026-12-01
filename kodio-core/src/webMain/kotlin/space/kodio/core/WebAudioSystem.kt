@@ -49,6 +49,7 @@ open class WebAudioSystem : SystemAudioSystemImpl() {
         requestedFormat: AudioFormat?,
         inputProcessing: InputProcessing,
     ): AudioRecordingSession {
+        requireRecordableFormat(requestedFormat)
         logger.debug {
             "createRecordingSession device=${requestedDevice?.let { "${it.name}(${it.id.take(12)})" } ?: "<system-default>"}, " +
                 "format=${requestedFormat ?: DefaultWebRecordingAudioFormat}, inputProcessing=$inputProcessing"

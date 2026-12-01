@@ -343,6 +343,7 @@ fun ConversionShowcase() {
                             },
                             encodingMenuExpanded = encodingMenuExpanded,
                             onEncodingMenu = { encodingMenuExpanded = it },
+                            sourceChannels = sourceRecording?.format?.channels,
                             targetChannels = targetChannels,
                             onChannels = {
                                 targetChannels = it
@@ -445,6 +446,7 @@ fun ConversionShowcase() {
                         },
                         encodingMenuExpanded = encodingMenuExpanded,
                         onEncodingMenu = { encodingMenuExpanded = it },
+                        sourceChannels = sourceRecording?.format?.channels,
                         targetChannels = targetChannels,
                         onChannels = {
                             targetChannels = it
@@ -558,7 +560,7 @@ private fun SourcePanel(
                 SampleMetaRow("sample_rate", formatSampleRate(rec.format.sampleRate))
                 SampleMetaRow(
                     "channels",
-                    if (rec.format.channels == Channels.Mono) "mono" else "stereo",
+                    channelsLabel(rec.format.channels).lowercase(),
                 )
                 SampleMetaRow("encoding", encodingDescription(rec.format.encoding))
                 SampleMetaRow("duration", formatDurationShort(rec.calculatedDuration))
@@ -581,6 +583,7 @@ private fun TargetFormatPanel(
     onEncoding: (EncodingChoice) -> Unit,
     encodingMenuExpanded: Boolean,
     onEncodingMenu: (Boolean) -> Unit,
+    sourceChannels: Channels?,
     targetChannels: Channels,
     onChannels: (Channels) -> Unit,
     aiffFloatBlocked: Boolean,
@@ -673,13 +676,19 @@ private fun TargetFormatPanel(
 
         Text("Channels", style = MaterialTheme.typography.labelMedium)
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            listOf(Channels.Mono, Channels.Stereo).forEachIndexed { index, ch ->
+            // Offer the source's own layout too when it is multichannel (e.g. keep 5.1).
+            val channelOptions = listOfNotNull(
+                Channels.Mono,
+                Channels.Stereo,
+                sourceChannels?.takeIf { it.count > 2 },
+            )
+            channelOptions.forEachIndexed { index, ch ->
                 SegmentedButton(
                     selected = targetChannels == ch,
                     onClick = { onChannels(ch) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = channelOptions.size),
                 ) {
-                    Text(if (ch == Channels.Mono) "Mono" else "Stereo", maxLines = 1)
+                    Text(channelsLabel(ch), maxLines = 1)
                 }
             }
         }
@@ -723,7 +732,7 @@ private fun OutputPanel(
         SampleMetaRow("sample_rate", formatSampleRate(targetSampleRate))
         SampleMetaRow(
             "channels",
-            if (targetChannels == Channels.Mono) "mono" else "stereo",
+            channelsLabel(targetChannels).lowercase(),
         )
         SampleMetaRow("encoding", targetEncodingChoice.label)
         SampleMetaRow("est_pcm", formatFileSize(estimatedPcmBytes))

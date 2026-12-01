@@ -10,6 +10,7 @@ import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileWriteError
+import space.kodio.core.io.files.SpeakerMask
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.metadata.AudioTags
@@ -50,7 +51,8 @@ private fun writeClassicAiff(from: AudioSource, to: Sink, enc: PcmInt) {
     val payload = loadAndSwapPayload(from, bytesPerSample)
     val ssndChunkDataSize = 8 + payload.size
     val ssndPad = ssndChunkDataSize and 1
-    val formBodySize = 4 + (8 + COMM_SIZE_AIFF.toInt()) + (8 + ssndChunkDataSize + ssndPad)
+    val chan = chanChunk(format.channels.count)
+    val formBodySize = 4 + (8 + COMM_SIZE_AIFF.toInt()) + chan.size + (8 + ssndChunkDataSize + ssndPad)
 
     with(to) {
         writeString("FORM")
@@ -62,6 +64,7 @@ private fun writeClassicAiff(from: AudioSource, to: Sink, enc: PcmInt) {
         writeIntBe(numSampleFrames)
         writeUInt16Be(bitsPerSample)
         write(writeExtended80BitFloat(format.sampleRate.toDouble()))
+        write(chan)
         writeString("SSND")
         writeIntBe(ssndChunkDataSize)
         writeIntBe(0)
@@ -89,7 +92,8 @@ private fun writeAifc(from: AudioSource, to: Sink, enc: PcmFloat) {
     val payload = loadAndSwapPayload(from, bytesPerSample)
     val ssndChunkDataSize = 8 + payload.size
     val ssndPad = ssndChunkDataSize and 1
-    val formBodySize = 4 + (8 + COMM_SIZE_AIFC.toInt()) + (8 + ssndChunkDataSize + ssndPad)
+    val chan = chanChunk(format.channels.count)
+    val formBodySize = 4 + (8 + COMM_SIZE_AIFC.toInt()) + chan.size + (8 + ssndChunkDataSize + ssndPad)
 
     with(to) {
         writeString("FORM")
@@ -102,6 +106,7 @@ private fun writeAifc(from: AudioSource, to: Sink, enc: PcmFloat) {
         writeUInt16Be(bitsPerSample)
         write(writeExtended80BitFloat(format.sampleRate.toDouble()))
         writeString(compressionType)
+        write(chan)
         writeString("SSND")
         writeIntBe(ssndChunkDataSize)
         writeIntBe(0)
@@ -109,6 +114,24 @@ private fun writeAifc(from: AudioSource, to: Sink, enc: PcmFloat) {
     }
     to.write(payload)
     if (ssndPad == 1) to.write(byteArrayOf(0))
+}
+
+/**
+ * Apple `CHAN` chunk (AudioChannelLayout, big-endian) declaring the speaker of each channel for
+ * multichannel audio. AIFF's own implied order for 3+ channels differs from Kodio's WAV/FLAC order,
+ * so without this chunk apps such as Logic or QuickTime would assign the wrong speakers.
+ * Empty for mono/stereo and for counts without a standard layout.
+ */
+private fun chanChunk(channels: Int): ByteArray {
+    val mask = if (channels > 2) SpeakerMask.standard(channels) else 0
+    if (mask == 0) return ByteArray(0)
+    return Buffer().apply {
+        writeString("CHAN")
+        writeIntBe(12)
+        writeIntBe(0x10000) // kAudioChannelLayoutTag_UseChannelBitmap
+        writeIntBe(mask)    // mChannelBitmap: same bits as the WAV channel mask
+        writeIntBe(0)       // mNumberChannelDescriptions
+    }.readByteArray()
 }
 
 private fun frameCount(from: AudioSource): Int {
@@ -165,7 +188,7 @@ private data class AiffScanResult(
         return AudioFileMetadata(
             container = AudioFileFormat.Aiff,
             sampleRate = sampleRate,
-            channels = Channels.fromInt(numChannels),
+            channels = Channels.of(numChannels),
             encoding = sampleEncoding,
             duration = duration,
             tags = tags,
@@ -228,8 +251,8 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
                 } catch (e: Exception) {
                     throw AudioFileReadError.InvalidFile("Failed to read COMM chunk.", cause = e)
                 }
-                if (numChannels <= 0 || numChannels > 2)
-                    throw AudioFileReadError.UnsupportedFormat("AIFF channel count $numChannels is not supported (only 1 or 2).")
+                if (numChannels !in 1..Channels.MAX_COUNT)
+                    throw AudioFileReadError.UnsupportedFormat("AIFF channel count $numChannels is not supported.")
                 if (numSampleFrames > Int.MAX_VALUE.toLong())
                     throw AudioFileReadError.UnsupportedFormat("COMM numSampleFrames is too large.")
                 commFound = true
@@ -298,7 +321,7 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
                     val pcmLe = rawPcm.swapEndianness(bytesPerSample)
                     val format = AudioFormat(
                         sampleRate = sampleRate,
-                        channels = Channels.fromInt(numChannels),
+                        channels = Channels.of(numChannels),
                         encoding = encoding,
                     )
                     AudioSource.of(format, Buffer().apply { write(pcmLe) })

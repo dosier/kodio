@@ -32,14 +32,16 @@ object AndroidAudioSystem : SystemAudioSystemImpl() {
     override suspend fun createRecordingSession(
         requestedDevice: AudioDevice.Input?,
         requestedFormat: AudioFormat?,
-    ): AudioRecordingSession =
-        permissionManager.withMicrophonePermission {
+    ): AudioRecordingSession {
+        requireRecordableFormat(requestedFormat)
+        return permissionManager.withMicrophonePermission {
             AndroidAudioRecordingSession(
                 requireContext(),
                 requestedDevice,
                 requestedFormat ?: DefaultAndroidRecordingAudioFormat,
             )
         }
+    }
 
     override suspend fun createPlaybackSession(requestedDevice: AudioDevice.Output?): AudioPlaybackSession =
         AndroidAudioPlaybackSession(requireContext(), requestedDevice)

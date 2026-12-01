@@ -15,3 +15,4 @@ $FF -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t)+0.1*(random(0)-0.5):d=0.25:s=8000"
 $FF -f lavfi -i "$TONE:s=48000" -c:a flac -sample_fmt s32 -bits_per_raw_sample 24 stereo24.flac
 $FF -f lavfi -i "$TONE:s=22050" -af "aformat=sample_fmts=u8,aformat=sample_fmts=s16" -c:a flac -sample_fmt s16 stereo16-wasted-bits.flac
 $FF -f lavfi -i "$TONE:s=44100" -frame_size 192 -c:a flac -sample_fmt s16 stereo16-blocksize192.flac
+$FF -f lavfi -i "aevalsrc=0.4*sin(2*PI*220*t)|0.4*sin(2*PI*330*t)|0.3*sin(2*PI*440*t)|0.2*sin(2*PI*55*t)|0.2*sin(2*PI*550*t)|0.2*sin(2*PI*660*t):d=0.1:s=48000:c=5.1" -c:a flac -sample_fmt s16 surround51.flac

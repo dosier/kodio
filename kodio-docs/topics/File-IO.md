@@ -21,7 +21,7 @@ Kodio supports reading and writing audio files in common container formats. The 
 
 Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFileFormat.Au`, `AudioFileFormat.Mp3`, or `AudioFileFormat.Flac`.
 
-FLAC decodes to signed little-endian PCM: 16-bit for sources up to 16 bits, 24-bit up to 24 bits, and 32-bit above that. Odd depths such as 12 or 20 bits are scaled up to the next container. FLAC files with more than two channels are rejected with `UnsupportedFormat`.
+FLAC decodes to signed little-endian PCM: 16-bit for sources up to 16 bits, 24-bit up to 24 bits, and 32-bit above that. Odd depths such as 12 or 20 bits are scaled up to the next container. Multichannel files (up to 8 channels for FLAC) load as `Channels.of(n)`; see [multichannel support](Audio-Format.md#multichannel).
 
 ## Format detection {id="detection"}
 

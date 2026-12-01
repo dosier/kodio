@@ -77,7 +77,9 @@ internal fun Array<Line.Info>.toCommonAudioFormats(): List<AudioFormat> =
 private fun JvmAudioFormat.toCommonAudioFormatOrNull(): AudioFormat? {
     val sr = ensureSampleRateValid(sampleRate.toInt())
     val ch = channels
-    val channelsCommon = try { Channels.fromInt(ch) } catch (_: Throwable) { return null }
+    // Device formats: Kodio records and plays mono/stereo only (playback downmixes above that).
+    if (ch !in 1..2) return null
+    val channelsCommon = Channels.of(ch)
 
     // Interleaving only; JavaSound formats are interleaved for PCM data lines
     val layout = SampleLayout.Interleaved

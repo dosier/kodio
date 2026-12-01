@@ -45,7 +45,7 @@ internal fun decodeMp3Bytes(bytes: ByteArray): AudioSource {
         val decoded = Mp3Decoder.decode(bytes)
         val format = AudioFormat(
             sampleRate = decoded.sampleRate,
-            channels = Channels.fromInt(decoded.channels),
+            channels = Channels.of(decoded.channels),
             encoding = Pcm16Le,
         )
         logger.info {
@@ -93,7 +93,7 @@ internal fun readMp3MetadataBytes(bytes: ByteArray): AudioFileMetadata {
     return AudioFileMetadata(
         container = AudioFileFormat.Mp3,
         sampleRate = header.sampleRate,
-        channels = Channels.fromInt(header.channels),
+        channels = Channels.of(header.channels),
         encoding = AudioEncodingInfo.Compressed.Mp3(
             bitrate = bitrate,
             vbr = vbr,

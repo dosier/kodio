@@ -1,15 +1,49 @@
 package space.kodio.core
 
-/** Channels: number + layout if you need it later. */
-enum class Channels(val count: Int) {
-    Mono(1),
-    Stereo(2);
+/**
+ * Number of interleaved audio channels.
+ *
+ * [Mono] and [Stereo] are the common cases; use [of] for multichannel audio such as 5.1 (6 channels).
+ * Instances compare by [count], so `Channels.of(2) == Channels.Stereo`.
+ *
+ * For more than two channels, Kodio assumes the WAV/FLAC (SMPTE) speaker order:
+ * front left, front right, front center, LFE, back left, back right, side left, side right.
+ * Playback downmixes anything above stereo to stereo.
+ */
+class Channels private constructor(val count: Int) {
+
+    val isMono: Boolean get() = count == 1
+    val isStereo: Boolean get() = count == 2
+
+    override fun equals(other: Any?): Boolean = other is Channels && other.count == count
+    override fun hashCode(): Int = count
+    override fun toString(): String = when (count) {
+        1 -> "Mono"
+        2 -> "Stereo"
+        else -> "Channels($count)"
+    }
+
     companion object {
-        fun fromInt(count: Int) = when (count) {
+        /** Largest supported channel count (it is serialized as one unsigned byte). */
+        const val MAX_COUNT: Int = 255
+
+        val Mono: Channels = Channels(1)
+        val Stereo: Channels = Channels(2)
+
+        /**
+         * Returns the [Channels] for [count] (1..[MAX_COUNT]); 1 and 2 return [Mono] and [Stereo].
+         *
+         * @throws IllegalArgumentException if [count] is out of range.
+         */
+        fun of(count: Int): Channels = when (count) {
             1 -> Mono
             2 -> Stereo
-            else -> throw IllegalArgumentException("Only 1 or 2 channels are supported")
+            in 3..MAX_COUNT -> Channels(count)
+            else -> throw IllegalArgumentException("Channel count must be between 1 and $MAX_COUNT, was $count")
         }
+
+        @Deprecated("Use Channels.of(count)", ReplaceWith("Channels.of(count)"))
+        fun fromInt(count: Int): Channels = of(count)
     }
 }
 
@@ -37,6 +71,22 @@ sealed interface SampleEncoding {
 
     // Room for compressed / encoded streams, if you ever add them:
     // data class Compressed(val codec: Codec, val profile: String?, val bitrate: Int?) : SampleEncoding
+}
+
+/**
+ * The format playback sessions ask the device for: audio with more than two channels is
+ * downmixed to stereo (see [space.kodio.core.io.convertAudio]); mono and stereo are unchanged.
+ */
+internal fun AudioFormat.downmixedForPlayback(): AudioFormat =
+    if (channels.count > 2) copy(channels = Channels.Stereo) else this
+
+/**
+ * Recording is mono or stereo on every platform.
+ *
+ * @throws AudioError.FormatNotSupported if [format] has more than two channels.
+ */
+internal fun requireRecordableFormat(format: AudioFormat?) {
+    if (format != null && format.channels.count > 2) throw AudioError.FormatNotSupported(format)
 }
 
 /** Canonical audio format */

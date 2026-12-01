@@ -127,15 +127,20 @@ internal class NativeMacosAudioPlaybackSession(
                         enc.bitDepth != IntBitDepth.TwentyFour &&
                         enc.bitDepth != IntBitDepth.ThirtyTwo)
         }
-        if (!needsConversion) {
+        val outputFormat = fmt.downmixedForPlayback()
+        if (!needsConversion && outputFormat == fmt) {
             logger.debug { "normalizeForPlayback: passthrough $fmt" }
             return audioFlow
         }
-        val targetFormat = AudioFormat(
-            sampleRate = fmt.sampleRate,
-            channels = fmt.channels,
-            encoding = SampleEncoding.PcmFloat(FloatPrecision.F32, SampleLayout.Interleaved)
-        )
+        val targetFormat = if (needsConversion) {
+            AudioFormat(
+                sampleRate = fmt.sampleRate,
+                channels = outputFormat.channels,
+                encoding = SampleEncoding.PcmFloat(FloatPrecision.F32, SampleLayout.Interleaved)
+            )
+        } else {
+            outputFormat
+        }
         logger.info { "Normalizing playback format: $fmt -> $targetFormat" }
         return audioFlow.convertAudio(targetFormat)
     }

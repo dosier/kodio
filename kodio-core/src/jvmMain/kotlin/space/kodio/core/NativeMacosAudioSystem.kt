@@ -58,6 +58,7 @@ internal object NativeMacosAudioSystem : SystemAudioSystemImpl() {
         requestedFormat: AudioFormat?,
     ): AudioRecordingSession {
         check(isAvailable) { "Native macOS audio library not available" }
+        requireRecordableFormat(requestedFormat)
         return Arena.ofShared().use { arena ->
             val sessionSeq = when {
                 requestedDevice != null && requestedFormat != null -> {

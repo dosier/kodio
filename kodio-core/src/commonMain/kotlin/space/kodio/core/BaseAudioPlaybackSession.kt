@@ -291,7 +291,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
 
         log.info { "play(): audioFlow.format=${audioFlow.format}, epoch=$epoch (legacy)" }
         try {
-            val playbackFormat = preparePlayback(audioFlow.format)
+            val playbackFormat = preparePlayback(audioFlow.format.downmixedForPlayback())
             if (!isCurrentPlay(epoch)) {
                 log.info { "play() aborted after prepare: pause/stop won (epoch=$epoch)" }
                 ensurePausedIfStillDesired()
@@ -381,7 +381,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
 
         log.info { "play(): audioFlow.format=${audioFlow.format}, epoch=$epoch (transport)" }
         try {
-            val playbackFormat = preparePlayback(audioFlow.format)
+            val playbackFormat = preparePlayback(audioFlow.format.downmixedForPlayback())
             if (!isCurrentPlay(epoch)) {
                 ensurePausedIfStillDesired()
                 return

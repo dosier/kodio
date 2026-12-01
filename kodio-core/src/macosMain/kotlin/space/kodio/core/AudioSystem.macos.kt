@@ -62,10 +62,12 @@ actual val SystemAudioSystem: AudioSystem = object : SystemAudioSystemImpl() {
     override suspend fun createRecordingSession(
         requestedDevice: AudioDevice.Input?,
         requestedFormat: AudioFormat?,
-    ): AudioRecordingSession =
-        permissionManager.withMicrophonePermission {
+    ): AudioRecordingSession {
+        requireRecordableFormat(requestedFormat)
+        return permissionManager.withMicrophonePermission {
             MacosAudioRecordingSession(requestedDevice, requestedFormat)
         }
+    }
 
     @ExperimentalForeignApi
     override suspend fun createPlaybackSession(requestedDevice: AudioDevice.Output?): AudioPlaybackSession =

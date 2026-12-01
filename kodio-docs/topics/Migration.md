@@ -4,6 +4,18 @@
 
 Guide for upgrading between Kodio versions.
 
+## 0.3.x to 0.4.0 {id="0-3-x-to-0-4-0"}
+
+### Channels is a class {id="0-4-0-channels"}
+
+`Channels` changed from an enum to a class so it can describe multichannel audio (`Channels.of(6)` for 5.1).
+
+- `Channels.Mono`, `Channels.Stereo` and `channels.count` work as before.
+- `Channels.fromInt(n)` is deprecated; use `Channels.of(n)`. It now accepts 1 to 255 instead of only 1 or 2.
+- A `when (channels) { Channels.Mono -> …; Channels.Stereo -> … }` is no longer exhaustive. Add an `else` branch, or switch on `channels.count`.
+- `Channels.entries`, `valueOf`, `ordinal` and `name` no longer exist. Use `toString()` for a display name.
+- Files with more than two channels now load instead of throwing `UnsupportedFormat`, and playback downmixes them to stereo. See [Audio Format](Audio-Format.md#multichannel).
+
 ## 0.2.x to 0.3.0 {id="0-2-x-to-0-3-0"}
 
 No source changes are required; these are behavior changes to be aware of.
