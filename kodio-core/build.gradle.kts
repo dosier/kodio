@@ -25,7 +25,7 @@ kotlin {
     // native macOS path. Building on 22+ compiles those calls as a final (non-preview)
     // API. Consumers of the jvm artifact therefore need a Java 22+ runtime.
     jvmToolchain(22)
-    androidLibrary {
+    android {
         namespace = "space.kodio.core"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()

@@ -21,7 +21,7 @@ kodioPublishing {
 
 kotlin {
     jvm()
-    androidLibrary {
+    android {
         namespace = "space.kodio.transcription"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()

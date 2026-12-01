@@ -19,7 +19,7 @@ val jsAppName = project.name + "-js"
 val wasmAppName = project.name + "-wasm"
 
 kotlin {
-    androidLibrary {
+    android {
         namespace = "space.kodio.sample"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -79,10 +79,9 @@ kotlin {
             commonWebpackConfig {
                 outputFileName = "$jsAppName.js"
                 devServer = (devServer ?: KotlinWebpackConfig.DevServer()).apply {
-                    static = (static ?: mutableListOf()).apply {
-                        add(project.rootDir.path)
-                        add(project.projectDir.path)
-                    }
+                    // Serve sources to debug inside browser
+                    static(project.rootDir.path)
+                    static(project.projectDir.path)
                 }
             }
         }
@@ -95,11 +94,9 @@ kotlin {
             commonWebpackConfig {
                 outputFileName = "$wasmAppName.js"
                 devServer = (devServer ?: KotlinWebpackConfig.DevServer()).apply {
-                    static = (static ?: mutableListOf()).apply {
-                        // Serve sources to debug inside browser
-                        add(project.rootDir.path)
-                        add(project.projectDir.path)
-                    }
+                    // Serve sources to debug inside browser
+                    static(project.rootDir.path)
+                    static(project.projectDir.path)
                 }
             }
         }
@@ -115,7 +112,7 @@ kotlin {
             dependsOn(nonWebMacosMain)
         }
         androidMain.dependencies {
-            implementation(compose.preview)
+            implementation(libs.compose.ui.tooling.preview)
             implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.okhttp)
         }
@@ -124,14 +121,14 @@ kotlin {
             api(projects.kodio.kodioExtensions.composeMaterial3)
             api(projects.kodio.kodioExtensions.transcription)
             implementation(libs.ktor.client.core)
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(compose.material3)
+            implementation(libs.compose.runtime)
+            implementation(libs.compose.foundation)
+            implementation(libs.compose.material3)
             // Stable with CMP 1.11.1 / material3 1.9.0 — NavigationSuiteScaffold
-            implementation(compose.material3AdaptiveNavigationSuite)
-            implementation(compose.ui)
-            implementation(compose.components.resources)
-            implementation(compose.components.uiToolingPreview)
+            implementation(libs.compose.material3.adaptiveNavigationSuite)
+            implementation(libs.compose.ui)
+            implementation(libs.compose.components.resources)
+            implementation(libs.compose.components.uiToolingPreview)
             implementation(libs.androidx.lifecycle.viewmodel)
             implementation(libs.androidx.lifecycle.runtimeCompose)
             // FileKit for cross-platform file operations

@@ -22,7 +22,7 @@ kodioPublishing {
 
 kotlin {
     jvm()
-    androidLibrary {
+    android {
         namespace = "space.kodio.extensions.compose.material3"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -57,7 +57,7 @@ kotlin {
                 api(projects.kodio.kodioExtensions.compose)
                 // Project Libraries
                 implementation(projects.kodio.kodioCore)
-                implementation(compose.material3)
+                implementation(libs.compose.material3)
                 implementation(libs.material.icons)
             }
         }
@@ -65,8 +65,7 @@ kotlin {
             dependencies {
                 implementation(libs.kotlin.test)
                 implementation(libs.kotlinx.coroutines.test)
-                @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
-                implementation(compose.uiTest)
+                implementation(libs.compose.ui.test)
             }
         }
         jvmTest {
