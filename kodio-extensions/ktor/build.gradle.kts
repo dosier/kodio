@@ -85,8 +85,7 @@ kotlin {
                 implementation("io.ktor:ktor-client-darwin:${libs.versions.ktor3.get()}")
             }
         }
-        @Suppress("unused")
-        val webMain by getting {
+        webMain {
             dependencies {
                 implementation("io.ktor:ktor-client-js:${libs.versions.ktor3.get()}")
             }

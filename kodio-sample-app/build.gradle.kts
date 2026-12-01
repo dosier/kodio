@@ -107,12 +107,10 @@ kotlin {
     }
 
     sourceSets {
-        val desktopMain by getting
-        val nonMacosMain by getting
-        val nonWebMacosMain by getting
-        val nonIosMain by getting
-        val webMain by getting
-        val androidMain by getting {
+        val desktopMain = getByName("desktopMain")
+        val nonWebMacosMain = getByName("nonWebMacosMain")
+        val nonIosMain = getByName("nonIosMain")
+        androidMain {
             dependsOn(nonIosMain)
             dependsOn(nonWebMacosMain)
         }
@@ -148,7 +146,6 @@ kotlin {
             implementation(libs.kotlinx.coroutinesSwing)
             implementation(libs.ktor.client.okhttp)
         }
-        val iosMain by getting
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }

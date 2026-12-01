@@ -82,8 +82,7 @@ kotlin {
                 implementation(libs.androidx.core.ktx)
             }
         }
-        @Suppress("unused")
-        val webMain by getting {
+        webMain {
             dependencies {
                 implementation(libs.kotlin.browser.v202575)
             }

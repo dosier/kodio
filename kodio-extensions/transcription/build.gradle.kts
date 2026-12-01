@@ -79,7 +79,7 @@ kotlin {
                 implementation(libs.ktor.client.okhttp)
             }
         }
-        val jvmTest by getting {
+        jvmTest {
             dependencies {
                 // JUnit 4 runner + Assume for the live OpenAI integration test.
                 implementation(libs.kotlin.testJunit)
@@ -96,8 +96,7 @@ kotlin {
                 implementation(libs.ktor.client.darwin)
             }
         }
-        @Suppress("unused")
-        val webMain by getting {
+        webMain {
             dependencies {
                 implementation(libs.ktor.client.js)
             }
