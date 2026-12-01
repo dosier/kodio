@@ -12,9 +12,10 @@ sealed class AudioFileFormat(
     data object Aiff : AudioFileFormat("aiff")
     data object Au : AudioFileFormat("au")
     data object Mp3 : AudioFileFormat("mp3")
+    data object Flac : AudioFileFormat("flac")
 
     companion object {
-        val entries: List<AudioFileFormat> = listOf(Wav, Aiff, Au, Mp3)
+        val entries: List<AudioFileFormat> = listOf(Wav, Aiff, Au, Mp3, Flac)
 
         /** Magic-byte sniff; returns null if unrecognized. */
         fun detect(bytes: ByteArray): AudioFileFormat? =

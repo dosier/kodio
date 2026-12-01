@@ -1,0 +1,98 @@
+package space.kodio.core.io.files.flac
+
+import kotlinx.io.Buffer
+import kotlinx.io.Source
+import kotlinx.io.readByteArray
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
+import space.kodio.core.AudioFormat
+import space.kodio.core.Channels
+import space.kodio.core.Endianness
+import space.kodio.core.IntBitDepth
+import space.kodio.core.SampleEncoding
+import space.kodio.core.SampleLayout
+import space.kodio.core.io.AudioSource
+import space.kodio.core.io.files.AudioFileFormat
+import space.kodio.core.io.files.AudioFileReadError
+import space.kodio.core.io.files.metadata.AudioEncodingInfo
+import space.kodio.core.io.files.metadata.AudioFileMetadata
+import space.kodio.core.io.files.metadata.vorbisCommentsToTags
+import space.kodio.core.util.namedLogger
+
+private val logger = namedLogger("AudioFlac")
+
+internal fun readFlac(source: Source): AudioSource = decodeFlacBytes(source.readByteArray())
+
+internal fun readFlacMetadata(source: Source): AudioFileMetadata = readFlacMetadataBytes(source.readByteArray())
+
+internal fun decodeFlacBytes(bytes: ByteArray): AudioSource {
+    val decoded = try {
+        // Reject >2 channels before spending time decoding: Kodio's Channels is mono/stereo only.
+        channelsFor(parseFlacStreamHeader(bytes).streamInfo.channels)
+        FlacDecoder.decode(bytes)
+    } catch (e: FlacFormatException) {
+        throw AudioFileReadError.InvalidFile("Failed to decode FLAC: ${e.message}", e)
+    }
+    val format = AudioFormat(
+        sampleRate = decoded.sampleRate,
+        channels = channelsFor(decoded.channels),
+        encoding = SampleEncoding.PcmInt(
+            bitDepth = when (decoded.bitsPerSample) {
+                16 -> IntBitDepth.Sixteen
+                24 -> IntBitDepth.TwentyFour
+                else -> IntBitDepth.ThirtyTwo
+            },
+            endianness = Endianness.Little,
+            layout = SampleLayout.Interleaved,
+            signed = true,
+        ),
+    )
+    logger.info {
+        "Decoded FLAC: ${decoded.pcm.size} PCM bytes, ${format.sampleRate}Hz ${format.channels}"
+    }
+    return AudioSource.of(format, Buffer().apply { write(decoded.pcm) })
+}
+
+internal fun readFlacMetadataBytes(bytes: ByteArray): AudioFileMetadata {
+    val header = try {
+        parseFlacStreamHeader(bytes)
+    } catch (e: FlacFormatException) {
+        throw AudioFileReadError.InvalidFile("Invalid FLAC header: ${e.message}", e)
+    }
+    val info = header.streamInfo
+    val duration: Duration? = if (info.totalSamples > 0) {
+        (info.totalSamples * 1_000_000L / info.sampleRate).microseconds
+    } else {
+        null
+    }
+    val audioBytes = (bytes.size - header.firstFrameOffset).toLong()
+    val bitrate = if (info.totalSamples > 0 && audioBytes > 0) {
+        (audioBytes * 8L * info.sampleRate / info.totalSamples).toInt()
+    } else {
+        null
+    }
+
+    return AudioFileMetadata(
+        container = AudioFileFormat.Flac,
+        sampleRate = info.sampleRate,
+        channels = channelsFor(info.channels),
+        encoding = AudioEncodingInfo.Compressed.Flac(
+            bitrate = bitrate,
+            bitsPerSample = info.bitsPerSample,
+            totalSamples = info.totalSamples.takeIf { it > 0 },
+            minBlockSize = info.minBlockSize,
+            maxBlockSize = info.maxBlockSize,
+            md5 = info.md5?.toHex(),
+        ),
+        duration = duration,
+        tags = vorbisCommentsToTags(header.comments),
+    )
+}
+
+private fun channelsFor(count: Int): Channels = try {
+    Channels.fromInt(count)
+} catch (e: IllegalArgumentException) {
+    throw AudioFileReadError.UnsupportedFormat("FLAC with $count channels is not supported", e)
+}
+
+private fun ByteArray.toHex(): String = joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }

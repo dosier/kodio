@@ -5,6 +5,7 @@ import kotlinx.io.Sink
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.aiff.AiffCodec
 import space.kodio.core.io.files.au.AuCodec
+import space.kodio.core.io.files.flac.FlacCodec
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.mp3.Mp3Codec
 import space.kodio.core.io.files.wav.WavCodec
@@ -21,7 +22,7 @@ internal interface AudioFileCodec {
 }
 
 internal object AudioFileCodecs {
-    val all: List<AudioFileCodec> = listOf(WavCodec, AiffCodec, AuCodec, Mp3Codec)
+    val all: List<AudioFileCodec> = listOf(WavCodec, AiffCodec, AuCodec, Mp3Codec, FlacCodec)
 
     fun of(format: AudioFileFormat): AudioFileCodec =
         all.firstOrNull { it.format == format }

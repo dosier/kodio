@@ -56,7 +56,7 @@ class AudioFileReaderFileSystemTest {
 
     @Test
     fun `unsupported file extension throws UnsupportedFormat`() {
-        val testPath = Path(tempDir.toString(), "audio.flac")
+        val testPath = Path(tempDir.toString(), "audio.ogg")
         assertFailsWith<AudioFileReadError.UnsupportedFormat> {
             AudioFileReader(testPath, SystemFileSystem).read()
         }

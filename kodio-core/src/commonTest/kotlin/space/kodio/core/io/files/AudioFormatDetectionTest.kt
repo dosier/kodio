@@ -80,6 +80,7 @@ class AudioFormatDetectionTest {
         assertEquals(AudioFileFormat.Aiff, AudioFileFormat.fromExtension("aif"))
         assertEquals(AudioFileFormat.Au, AudioFileFormat.fromExtension("snd"))
         assertEquals(AudioFileFormat.Mp3, AudioFileFormat.fromExtension("mp3"))
-        assertNull(AudioFileFormat.fromExtension("flac"))
+        assertEquals(AudioFileFormat.Flac, AudioFileFormat.fromExtension("flac"))
+        assertNull(AudioFileFormat.fromExtension("ogg"))
     }
 }

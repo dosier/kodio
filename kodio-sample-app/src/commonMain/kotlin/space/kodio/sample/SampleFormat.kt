@@ -13,6 +13,7 @@ internal fun containerLabel(format: AudioFileFormat): String = when (format) {
     is AudioFileFormat.Aiff -> "AIFF"
     is AudioFileFormat.Au -> "AU"
     is AudioFileFormat.Mp3 -> "MP3"
+    is AudioFileFormat.Flac -> "FLAC"
 }
 
 internal fun encodingLabel(encoding: AudioEncodingInfo): String = when (encoding) {
@@ -22,6 +23,7 @@ internal fun encodingLabel(encoding: AudioEncodingInfo): String = when (encoding
             "${if (pcm.precision == FloatPrecision.F32) "32" else "64"}-bit float"
     }
     is AudioEncodingInfo.Compressed.Mp3 -> "MP3"
+    is AudioEncodingInfo.Compressed.Flac -> "FLAC ${encoding.bitsPerSample}-bit"
 }
 
 internal fun encodingDescription(encoding: SampleEncoding): String = when (encoding) {

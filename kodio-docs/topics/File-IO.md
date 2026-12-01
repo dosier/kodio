@@ -17,8 +17,11 @@ Kodio supports reading and writing audio files in common container formats. The 
 | AIFF / AIFF-C | PCM int (8/16/24/32-bit), IEEE float (`fl32`/`fl64`) | PCM int, IEEE float | `.aiff`, `.aif` |
 | AU     | PCM int (8/16/24/32-bit), IEEE float (32/64-bit) | PCM int, IEEE float | `.au`, `.snd` |
 | MP3    | MPEG-1 Layer III to PCM (decode only) | Not supported | `.mp3` |
+| FLAC   | Lossless, 4 to 32-bit, mono/stereo, to PCM (decode only) | Not supported | `.flac` |
 
-Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFileFormat.Au`, or `AudioFileFormat.Mp3`.
+Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFileFormat.Au`, `AudioFileFormat.Mp3`, or `AudioFileFormat.Flac`.
+
+FLAC decodes to signed little-endian PCM: 16-bit for sources up to 16 bits, 24-bit up to 24 bits, and 32-bit above that. Odd depths such as 12 or 20 bits are scaled up to the next container. FLAC files with more than two channels are rejected with `UnsupportedFormat`.
 
 ## Format detection {id="detection"}
 
