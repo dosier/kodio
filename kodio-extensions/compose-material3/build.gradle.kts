@@ -22,6 +22,9 @@ kodioPublishing {
 
 kotlin {
     jvm()
+    // Match kodio-core, whose JVM classes target Java 22 (FFM API); otherwise
+    // jvmTest runs on whatever JDK launches Gradle and can't load them.
+    jvmToolchain(22)
     android {
         namespace = "space.kodio.extensions.compose.material3"
         compileSdk = libs.versions.android.compileSdk.get().toInt()

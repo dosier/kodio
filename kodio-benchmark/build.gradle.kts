@@ -13,6 +13,9 @@ version = property("kodio.version").toString()
 
 kotlin {
     jvm()
+    // Match kodio-core, whose JVM classes target Java 22 (FFM API); otherwise
+    // jvmTest runs on whatever JDK launches Gradle and can't load them.
+    jvmToolchain(22)
 
     sourceSets {
         commonMain {
