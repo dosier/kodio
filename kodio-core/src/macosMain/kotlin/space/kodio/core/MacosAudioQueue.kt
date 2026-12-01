@@ -382,6 +382,11 @@ sealed class MacosAudioQueue<S : Any>(
             }
         }
 
+    @InternalKodioApi
+    @kotlin.native.HiddenFromObjC
+    fun setCurrentDevice(deviceUid: String): Unit =
+        setPropertyValue(MacosAudioQueueProperty.CurrentDevice, deviceUid)
+
     companion object Companion {
 
         @OptIn(DelicateCoroutinesApi::class)

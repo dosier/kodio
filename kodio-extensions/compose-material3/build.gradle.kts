@@ -57,6 +57,7 @@ kotlin {
                 api(projects.kodio.kodioExtensions.compose)
                 // Project Libraries
                 implementation(projects.kodio.kodioCore)
+                implementation(projects.kodio.kodioRecording)
                 implementation(compose.material3)
                 implementation(libs.material.icons)
             }

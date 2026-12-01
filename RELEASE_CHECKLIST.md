@@ -89,6 +89,7 @@ gh run view <run-id> --log-failed   # if a job fails
 - [ ] GitHub Release exists: `gh release view vX.Y.Z`
 - [ ] All artifacts appear on Maven Central (may take 15 to 30 minutes):
       - `space.kodio:core:X.Y.Z`
+      - `space.kodio:recording:X.Y.Z`
       - `space.kodio.extensions:compose:X.Y.Z`
       - `space.kodio.extensions:compose-material3:X.Y.Z`
       - `space.kodio.extensions:transcription:X.Y.Z`

@@ -4,7 +4,8 @@
 Kodio is a Kotlin Multiplatform (KMP) audio library with extensions for Compose UI, Ktor streaming, and transcription (OpenAI Whisper).
 
 ## Repository Structure
-- `kodio-core/` - Core audio library
+- `kodio-core/` - Core audio library (playback, formats, file I/O)
+- `kodio-recording/` - Recording, microphone permission, input devices (package `space.kodio.core`)
 - `kodio-extensions/compose/` - Compose UI state holders and waveform
 - `kodio-extensions/compose-material3/` - Material 3 themed components
 - `kodio-extensions/ktor/` - Ktor WebSocket streaming of AudioFlow

@@ -123,6 +123,7 @@ kotlin {
         }
         commonMain.dependencies {
             api(projects.kodio.kodioCore)
+            api(projects.kodio.kodioRecording)
             api(projects.kodio.kodioExtensions.composeMaterial3)
             api(projects.kodio.kodioExtensions.transcription)
             implementation(libs.ktor.client.core)

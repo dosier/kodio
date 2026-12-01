@@ -4,6 +4,52 @@
 
 Guide for upgrading between Kodio versions.
 
+## 0.3.x to 0.4.0 {id="0-3-x-to-0-4-0"}
+
+Recording moved out of `core` into a new artifact, `space.kodio:recording`.
+On iOS, `core` no longer links any microphone API.
+
+### If your app records {id="0-4-0-recording"}
+
+Add the dependency next to `core`, at the same version:
+
+```kotlin
+implementation("space.kodio:recording:%kodio-version%")
+```
+
+The recording entry points on `Kodio` are now extension functions, so files
+that call them need an import (or `import space.kodio.core.*`):
+
+```kotlin
+import space.kodio.core.listInputDevices
+import space.kodio.core.microphonePermission
+import space.kodio.core.record
+import space.kodio.core.recorder
+```
+
+Other changes:
+
+- `Kodio.MicrophonePermission` is now the top-level class `MicrophonePermission`.
+- `SystemAudioSystem.createRecordingSession`, `listInputDevices` and
+  `permissionManager` moved to `SystemAudioRecordingSystem`
+  (`AudioRecordingSystem`).
+- Android: the module that calls `Kodio.initialize(activity)` or
+  `Kodio.onRequestPermissionsResult` must depend on `recording`. With only
+  `core` on its classpath, `Kodio.initialize(activity)` resolves to the
+  `Context` overload and does not set up the permission request.
+- Android: `AndroidAudioSystem.permissionManager` is gone. Use
+  `AndroidAudioPermissionManager`.
+
+The `compose`, `compose-material3` and `transcription` extensions bring
+`recording` with them.
+
+### If your app only plays audio {id="0-4-0-playback"}
+
+No source changes.
+
+- Web: `Kodio.listOutputDevices()` no longer asks for the microphone permission
+  and returns an empty list until the page holds it.
+
 ## 0.2.x to 0.3.0 {id="0-2-x-to-0-3-0"}
 
 No source changes are required; these are behavior changes to be aware of.
@@ -205,7 +251,7 @@ when (error) {
 <tab title="Session API">
 
 ```kotlin
-val session = SystemAudioSystem.createRecordingSession()
+val session = SystemAudioRecordingSystem.createRecordingSession()
 session.start()
 delay(5000)
 session.stop()

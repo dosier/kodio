@@ -34,6 +34,7 @@ android {
 dependencies {
     implementation(project(":kodio-sample-app"))
     implementation(project(":kodio-core"))
+    implementation(project(":kodio-recording"))
     implementation(libs.androidx.activity.compose)
     implementation(compose.runtime)
     implementation(compose.ui)
