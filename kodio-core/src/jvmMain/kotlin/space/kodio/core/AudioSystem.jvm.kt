@@ -111,11 +111,13 @@ internal object JvmAudioSystem : SystemAudioSystemImpl() {
     override suspend fun createRecordingSession(
         requestedDevice: AudioDevice.Input?,
         requestedFormat: AudioFormat?,
-    ): AudioRecordingSession =
-        JvmAudioRecordingSession(
+    ): AudioRecordingSession {
+        requireRecordableFormat(requestedFormat)
+        return JvmAudioRecordingSession(
             requestedDevice ?: listInputDevices().first(),
             requestedFormat ?: DefaultJvmRecordingAudioFormat,
         )
+    }
 
     override suspend fun createPlaybackSession(requestedDevice: AudioDevice.Output?): AudioPlaybackSession =
         JvmAudioPlaybackSession(requestedDevice ?: listOutputDevices().first())

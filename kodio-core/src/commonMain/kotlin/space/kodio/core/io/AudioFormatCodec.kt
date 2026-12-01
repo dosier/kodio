@@ -56,7 +56,7 @@ fun Buffer.writeAudioFormat(audioFormat: AudioFormat) {
 
 fun Buffer.readAudioFormat(): AudioFormat {
     val sampleRate = readInt()
-    val channels = readByte().let { Channels.fromInt(it.toInt()) }
+    val channels = readByte().let { Channels.of(it.toInt() and 0xFF) }
     val encoding = when (val encodingFlag = readByte()) {
         PCM_FLOAT_ENCODING_FLAG -> {
             val precision = readEnum<FloatPrecision>()

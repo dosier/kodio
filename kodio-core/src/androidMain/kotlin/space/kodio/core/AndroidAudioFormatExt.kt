@@ -18,18 +18,21 @@ val DefaultAndroidRecordingAudioFormat = DefaultRecordingInt16
 internal fun Channels.toAndroidChannelInMask(): Int = when (this) {
     Channels.Mono   -> AndroidAudioFormat.CHANNEL_IN_MONO
     Channels.Stereo -> AndroidAudioFormat.CHANNEL_IN_STEREO
+    else -> throw IllegalArgumentException("Android recording supports mono or stereo, not $this")
 }
 
+/** Playback downmixes to stereo first (see BaseAudioPlaybackSession), so only 1–2 channels reach here. */
 internal fun Channels.toAndroidChannelOutMask(): Int = when (this) {
     Channels.Mono   -> AndroidAudioFormat.CHANNEL_OUT_MONO
     Channels.Stereo -> AndroidAudioFormat.CHANNEL_OUT_STEREO
+    else -> throw IllegalArgumentException("Android playback supports mono or stereo, not $this")
 }
 
 
 /* ---------------- From Android -> common ---------------- */
 
 internal fun AndroidAudioFormat.toCommonAudioFormat(): AudioFormat {
-    val ch = Channels.fromInt(channelCount)
+    val ch = Channels.of(channelCount)
 
     val enc: SampleEncoding = when (encoding) {
         AndroidAudioFormat.ENCODING_PCM_8BIT -> SampleEncoding.PcmInt(

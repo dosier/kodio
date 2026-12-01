@@ -90,7 +90,7 @@ internal fun readAu(from: Source): AudioSource {
     val pcmBytes = rawBytes.swapEndianness(header.bytesPerSample)
     val format = AudioFormat(
         sampleRate = header.sampleRate,
-        channels = Channels.fromInt(header.channelCount),
+        channels = Channels.of(header.channelCount),
         encoding = header.encoding,
     )
     return AudioSource.of(format, *pcmBytes)
@@ -113,7 +113,7 @@ internal fun readAuMetadata(from: Source): AudioFileMetadata {
     return AudioFileMetadata(
         container = AudioFileFormat.Au,
         sampleRate = header.sampleRate,
-        channels = Channels.fromInt(header.channelCount),
+        channels = Channels.of(header.channelCount),
         encoding = sampleEncoding,
         duration = duration,
         tags = AudioTags.Empty,
@@ -152,8 +152,8 @@ private fun readAuHeader(from: Source): AuHeader {
         throw AudioFileReadError.InvalidFile("Invalid AU data offset: $dataOffset")
     if (sampleRate <= 0)
         throw AudioFileReadError.InvalidFile("Invalid AU sample rate: $sampleRate")
-    if (channelCount <= 0 || channelCount > 2)
-        throw AudioFileReadError.UnsupportedFormat("AU channel count $channelCount is not supported (only 1 or 2).")
+    if (channelCount !in 1..Channels.MAX_COUNT)
+        throw AudioFileReadError.UnsupportedFormat("AU channel count $channelCount is not supported.")
 
     val annotationBytes = dataOffset - 24L
     if (annotationBytes > 0) {

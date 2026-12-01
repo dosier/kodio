@@ -65,11 +65,20 @@ internal fun formatPlaybackTime(duration: Duration): String {
     }
 }
 
+/** "Mono", "Stereo", "5.1", "7.1" or "N ch". */
+internal fun channelsLabel(channels: Channels): String = when (channels.count) {
+    1 -> "Mono"
+    2 -> "Stereo"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> "${channels.count} ch"
+}
+
 internal val AudioFormat.label: String
     get() = buildString {
         append("${sampleRate / 1000.0}kHz")
         append(" / ")
-        append(if (channels == Channels.Mono) "Mono" else "Stereo")
+        append(channelsLabel(channels))
         append(" / ")
         when (val enc = encoding) {
             is SampleEncoding.PcmInt -> append("${enc.bitDepth.bits}-bit int")
@@ -84,6 +93,6 @@ internal val AudioFormat.rateAndChannels: String
     get() {
         val khz = sampleRate / 1000.0
         val rate = if (khz % 1.0 == 0.0) "${khz.toInt()}" else formatDecimal(khz, 1)
-        val ch = if (channels == Channels.Mono) "Mono" else "Stereo"
+        val ch = channelsLabel(channels)
         return "$rate kHz · $ch"
     }

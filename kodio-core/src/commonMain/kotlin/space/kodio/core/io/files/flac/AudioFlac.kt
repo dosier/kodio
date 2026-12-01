@@ -27,8 +27,6 @@ internal fun readFlacMetadata(source: Source): AudioFileMetadata = readFlacMetad
 
 internal fun decodeFlacBytes(bytes: ByteArray): AudioSource {
     val decoded = try {
-        // Reject >2 channels before spending time decoding: Kodio's Channels is mono/stereo only.
-        channelsFor(parseFlacStreamHeader(bytes).streamInfo.channels)
         FlacDecoder.decode(bytes)
     } catch (e: FlacFormatException) {
         throw AudioFileReadError.InvalidFile("Failed to decode FLAC: ${e.message}", e)
@@ -90,7 +88,7 @@ internal fun readFlacMetadataBytes(bytes: ByteArray): AudioFileMetadata {
 }
 
 private fun channelsFor(count: Int): Channels = try {
-    Channels.fromInt(count)
+    Channels.of(count)
 } catch (e: IllegalArgumentException) {
     throw AudioFileReadError.UnsupportedFormat("FLAC with $count channels is not supported", e)
 }

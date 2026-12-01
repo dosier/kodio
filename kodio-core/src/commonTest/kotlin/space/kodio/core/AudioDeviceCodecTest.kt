@@ -15,7 +15,7 @@ internal class AudioDeviceCodecTest {
         val expectedName = "this_is_a_name"
         sequence {
             listOf(48000).forEach { sampleRate ->
-                Channels.entries.forEach { channels ->
+                listOf(Channels.Mono, Channels.Stereo, Channels.of(6), Channels.of(Channels.MAX_COUNT)).forEach { channels ->
                     (generatePcmIntEncodings() + generatePcmFloatEncodings()).forEach {
                         yield(AudioFormat(sampleRate, channels, it))
                     }

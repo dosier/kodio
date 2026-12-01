@@ -59,10 +59,12 @@ actual val SystemAudioSystem: AudioSystem = object : SystemAudioSystemImpl() {
     override suspend fun createRecordingSession(
         requestedDevice: AudioDevice.Input?,
         requestedFormat: AudioFormat?,
-    ): AudioRecordingSession =
-        permissionManager.withMicrophonePermission {
+    ): AudioRecordingSession {
+        requireRecordableFormat(requestedFormat)
+        return permissionManager.withMicrophonePermission {
             IosAudioRecordingSession(requestedDevice, requestedFormat ?: DefaultAppleRecordingAudioFormat)
         }
+    }
 
     /**
      * In IOS, there is no control over the output device, so we ignore it.

@@ -4,6 +4,7 @@ import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import com.ionspin.kotlin.bignum.decimal.DecimalMode
 import com.ionspin.kotlin.bignum.decimal.RoundingMode
 import com.ionspin.kotlin.bignum.integer.BigInteger
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transform
 import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
@@ -47,6 +48,37 @@ fun AudioFlow.convertAudio(
         return AudioFlow(
             format = targetFormat,
             data = transform { chunk -> emit(converter(chunk)) },
+            knownByteCount = mappedKnownBytes,
+        )
+    }
+
+    // Multichannel downmix with a rate change: mix down first on the fast path, then resample the
+    // smaller stream. Resampling every input channel through the BigDecimal pipeline is far slower.
+    if (sourceFormat.sampleRate != targetFormat.sampleRate &&
+        sourceFormat.channels.count > 2 &&
+        targetFormat.channels.count < sourceFormat.channels.count
+    ) {
+        val mixed = AudioFormat(
+            sampleRate = sourceFormat.sampleRate,
+            channels = targetFormat.channels,
+            encoding = PcmFloat(FloatPrecision.F32, SampleLayout.Interleaved),
+        )
+        if (fastMultichannelConverter(sourceFormat, mixed) != null) {
+            logger.debug { "Downmixing ${sourceFormat.channels} -> ${targetFormat.channels} before resampling" }
+            return convertAudio(mixed).convertAudio(targetFormat)
+        }
+    }
+
+    // Fast path: same rate, multichannel up/downmix (either side has more than two channels).
+    fastMultichannelConverter(sourceFormat, targetFormat)?.let { newConverter ->
+        logger.debug { "Using fast multichannel mix path: ${sourceFormat.channels} -> ${targetFormat.channels}" }
+        val upstream = this
+        return AudioFlow(
+            format = targetFormat,
+            data = flow {
+                val converter = newConverter()
+                upstream.collect { chunk -> emit(converter(chunk)) }
+            },
             knownByteCount = mappedKnownBytes,
         )
     }
@@ -127,15 +159,19 @@ fun AudioFlow.convertAudio(
                 }
             }
             else -> {
-                // Generic N->M: simple downmix/upmix via average/duplication
+                // Multichannel: downmix/upmix with the shared gain matrix (see channelMixMatrix).
+                val matrix = channelMixMatrix(from, to).map { row -> row.map { BigDecimal.fromDouble(it) } }
                 val frames = samples.size / fromN
                 val out = Array(frames * toN) { BigDecimal.ZERO }
                 for (i in 0 until frames) {
-                    // average all input channels for base
-                    var sum = BigDecimal.ZERO
-                    for (c in 0 until fromN) sum += samples[i * fromN + c]
-                    val avg = sum / BigDecimal.fromInt(fromN)
-                    for (c in 0 until toN) out[i * toN + c] = avg
+                    for (o in 0 until toN) {
+                        var acc = BigDecimal.ZERO
+                        for (c in 0 until fromN) {
+                            val g = matrix[o][c]
+                            if (!g.isZero()) acc += g * samples[i * fromN + c]
+                        }
+                        out[i * toN + o] = acc
+                    }
                 }
                 out
             }

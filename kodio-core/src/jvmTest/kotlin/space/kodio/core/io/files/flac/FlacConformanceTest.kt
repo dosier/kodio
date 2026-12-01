@@ -32,6 +32,7 @@ class FlacConformanceTest {
         "stereo16-wasted-bits",
         "mono16-fixed",
         "stereo24",
+        "surround51",
     )
 
     @Test
@@ -62,6 +63,13 @@ class FlacConformanceTest {
         assertEquals(IntBitDepth.TwentyFour, encoding.bitDepth)
         // 0.25 s at 48 kHz, stereo, 3 bytes per sample
         assertEquals(12_000L * 2 * 3, recording.sizeInBytes)
+    }
+
+    @Test
+    fun readerLoadsSurroundAsSixChannels() {
+        val recording = AudioFileReader.read(loadResource("surround51.flac"))
+        assertEquals(Channels.of(6), recording.format.channels)
+        assertEquals(4_800L * 6 * 2, recording.sizeInBytes)
     }
 
     @Test

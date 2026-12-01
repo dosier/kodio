@@ -100,7 +100,7 @@ internal fun toCommonAudioFormat(asbd: AudioStreamBasicDescription): AudioFormat
     val bits           = asbd.mBitsPerChannel.toInt()
     val chCount        = asbd.mChannelsPerFrame.toInt()
 
-    // Channels (adjust if your Channels supports more than Mono/Stereo)
+    // Device formats: Kodio records and plays mono/stereo only (playback downmixes above that).
     val channels = when (chCount) {
         1 -> Channels.Mono
         2 -> Channels.Stereo

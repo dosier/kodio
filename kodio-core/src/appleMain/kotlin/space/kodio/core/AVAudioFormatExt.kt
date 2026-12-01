@@ -60,7 +60,7 @@ fun AVAudioFormat.toCommonAudioFormat(): AudioFormat {
     }
     return AudioFormat(
         sampleRate = sampleRate.toInt(),
-        channels = Channels.fromInt(channelCount.toInt()),
+        channels = Channels.of(channelCount.toInt()),
         encoding = commonFormat.toCommonEncoding(),
     )
 }
