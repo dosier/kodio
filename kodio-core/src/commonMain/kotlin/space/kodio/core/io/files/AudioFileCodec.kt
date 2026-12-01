@@ -16,6 +16,13 @@ internal interface AudioFileCodec {
     val canEncode: Boolean
 
     fun matchesMagic(prefix: ByteArray): Boolean
+
+    /**
+     * `true` when [matchesMagic] checks a fixed signature (`RIFF`, `fLaC`, ...). `false` for a heuristic
+     * scan (MP3 frame sync) that can also match random bytes inside other formats; heuristic codecs are
+     * only consulted when no exact signature matches.
+     */
+    val hasExactMagic: Boolean get() = true
     fun readMetadata(source: Source): AudioFileMetadata
     fun decode(source: Source): AudioSource
     fun encode(from: AudioSource, to: Sink)
@@ -29,7 +36,12 @@ internal object AudioFileCodecs {
             ?: throw AudioFileReadError.UnsupportedFormat("Unsupported audio file format: $format")
 
     fun probe(prefix: ByteArray): AudioFileCodec? {
-        val matches = all.filter { it.matchesMagic(prefix) }
+        val (exact, heuristic) = all.partition { it.hasExactMagic }
+        return single(exact, prefix) ?: single(heuristic, prefix)
+    }
+
+    private fun single(codecs: List<AudioFileCodec>, prefix: ByteArray): AudioFileCodec? {
+        val matches = codecs.filter { it.matchesMagic(prefix) }
         return when (matches.size) {
             0 -> null
             1 -> matches[0]

@@ -34,10 +34,11 @@ internal object FlacDecoder {
         val frameBytes = info.channels * outBytes
 
         val expected = if (info.totalSamples > 0) info.totalSamples * frameBytes else 0L
-        if (expected > Int.MAX_VALUE - 8) {
-            throw FlacFormatException("FLAC stream too large to decode into memory ($expected bytes)")
-        }
-        val out = PcmWriter(if (expected > 0) expected.toInt() else 1 shl 16)
+        // Don't trust STREAMINFO for the allocation: a tiny corrupt file could claim gigabytes.
+        // Start from a bound based on the compressed size and grow as frames decode; PcmWriter
+        // fails cleanly if the real output outgrows a ByteArray.
+        val sizeBound = maxOf(bytes.size.toLong() * 16, 1L shl 20)
+        val out = PcmWriter((if (expected > 0) minOf(expected, sizeBound) else 1L shl 16).toInt())
 
         val channelBuffers = Array(info.channels) { LongArray(info.maxBlockSize) }
         var pos = header.firstFrameOffset

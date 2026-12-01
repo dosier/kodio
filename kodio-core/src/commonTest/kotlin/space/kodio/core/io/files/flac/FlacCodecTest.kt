@@ -87,6 +87,28 @@ class FlacCodecTest {
     }
 
     @Test
+    fun mpegLikeBytesInStreamInfoDoNotMakeDetectionAmbiguous() {
+        // The STREAMINFO MD5 (bytes 26..41) is random; here it contains a valid MPEG-1 Layer III header.
+        val bytes = tinyFlac()
+        bytes[30] = 0xFF.toByte(); bytes[31] = 0xFB.toByte(); bytes[32] = 0x90.toByte(); bytes[33] = 0x64
+        assertEquals(AudioFileFormat.Flac, AudioFileFormat.detect(bytes))
+        assertEquals(640L, AudioFileReader.read(bytes).sizeInBytes)
+    }
+
+    @Test
+    fun inflatedTotalSamplesDoesNotDriveAllocation() {
+        // Claim 400M samples (1.6 GB of PCM) in a 396-byte file; decode must size by real frames.
+        val bytes = tinyFlac()
+        val total = 400_000_000L
+        val body = 8 // STREAMINFO body offset: "fLaC" + block header
+        bytes[body + 13] = ((bytes[body + 13].toInt() and 0xF0) or ((total ushr 32).toInt() and 0x0F)).toByte()
+        for (i in 0 until 4) bytes[body + 14 + i] = (total ushr (24 - 8 * i)).toByte()
+        val result = FlacDecoder.decode(bytes)
+        assertEquals(total, result.header.streamInfo.totalSamples)
+        assertEquals(640, result.pcm.size)
+    }
+
+    @Test
     fun encodeIsUnsupported() {
         assertTrue(!FlacCodec.canEncode)
     }
