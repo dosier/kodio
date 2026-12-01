@@ -79,7 +79,7 @@ import space.kodio.sample.icons.SampleIcons
 import kotlin.time.Duration
 
 /** Supported picker extensions for decode + metadata. */
-internal val AudioPickerExtensions = listOf("wav", "wave", "aiff", "aif", "au", "snd", "mp3")
+internal val AudioPickerExtensions = listOf("wav", "wave", "aiff", "aif", "au", "snd", "mp3", "flac")
 
 private data class LoadedAudioFile(
     val fileName: String,
@@ -725,6 +725,14 @@ private fun TechnicalBlock(
                 )
                 SampleMetaRow("vbr", if (enc.vbr) "true" else "false")
                 SampleMetaRow("mpeg", "MPEG-${enc.mpegVersion} L${enc.layer}")
+            }
+            is AudioEncodingInfo.Compressed.Flac -> {
+                SampleMetaRow(
+                    "bitrate",
+                    enc.bitrate?.let { "${it / 1000} kbps" } ?: "unknown",
+                )
+                SampleMetaRow("bit_depth", "${enc.bitsPerSample}-bit")
+                SampleMetaRow("pcm_size", formatFileSize(pcmBytes))
             }
             is AudioEncodingInfo.Pcm -> {
                 SampleMetaRow("pcm_size", formatFileSize(pcmBytes))

@@ -17,10 +17,10 @@ val meta2 = AudioFileReader.readMetadata(bytes, fileName = "song.mp3")
 
 `AudioFileMetadata` includes:
 
-- `container`: `AudioFileFormat` (Wav, Aiff, Au, Mp3)
+- `container`: `AudioFileFormat` (Wav, Aiff, Au, Mp3, Flac)
 - `sampleRate`, `channels`
 - `encoding`: `AudioEncodingInfo` (PCM or compressed)
-- `duration`: exact for PCM containers; Xing/estimate for MP3
+- `duration`: exact for PCM containers; Xing/estimate for MP3; exact for FLAC when STREAMINFO has a sample count
 - `tags`: `AudioTags` (title, artist, album, and a `raw` map)
 
 ## Encoding info {id="encoding"}
@@ -37,6 +37,14 @@ when (val enc = meta.encoding) {
         enc.layer
         enc.encoderDelay
         enc.encoderPadding
+    }
+    is AudioEncodingInfo.Compressed.Flac -> {
+        enc.bitrate        // average, from file size and duration
+        enc.bitsPerSample  // source depth (decoded PCM may be wider)
+        enc.totalSamples
+        enc.minBlockSize
+        enc.maxBlockSize
+        enc.md5            // hex MD5 of the unencoded audio, or null
     }
 }
 ```
@@ -66,6 +74,10 @@ val mp3 = AudioFileReader(Path("song.mp3")).readMetadata()
 println("${mp3.tags.artist} - ${mp3.tags.title}")
 println(mp3.duration)
 ```
+
+### FLAC
+
+Technical fields come from the `STREAMINFO` block. Tags come from the Vorbis comment block: `TITLE`, `ARTIST` (falling back to `ALBUMARTIST`), `ALBUM`, `TRACKNUMBER`, `DATE`, `GENRE`, and `COMMENT` (falling back to `DESCRIPTION`). Keys are case-insensitive and stored upper-case in `tags.raw`; repeated keys such as several `ARTIST` entries are joined with `"; "`.
 
 ## Notes {id="notes"}
 

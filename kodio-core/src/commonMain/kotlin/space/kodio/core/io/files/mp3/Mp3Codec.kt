@@ -18,6 +18,9 @@ internal object Mp3Codec : AudioFileCodec {
     override val extensions: Set<String> = setOf("mp3")
     override val canEncode: Boolean = false
 
+    /** The frame-sync scan can match random bytes inside WAV/FLAC/... headers, so exact signatures win. */
+    override val hasExactMagic: Boolean = false
+
     override fun matchesMagic(prefix: ByteArray): Boolean {
         if (prefix.size >= 3 &&
             prefix[0] == 'I'.code.toByte() &&
