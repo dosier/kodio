@@ -33,6 +33,7 @@ kodio = "%kodio-version%"
 
 [libraries]
 kodio-core = { module = "space.kodio:core", version.ref = "kodio" }
+kodio-recording = { module = "space.kodio:recording", version.ref = "kodio" }
 kodio-compose = { module = "space.kodio.extensions:compose", version.ref = "kodio" }
 kodio-compose-material3 = { module = "space.kodio.extensions:compose-material3", version.ref = "kodio" }
 kodio-transcription = { module = "space.kodio.extensions:transcription", version.ref = "kodio" }
@@ -49,6 +50,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(libs.kodio.core)
+            // Only if your app records audio
+            implementation(libs.kodio.recording)
         }
     }
 }
@@ -67,6 +70,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation("space.kodio:core:%kodio-version%")
+            // Only if your app records audio
+            implementation("space.kodio:recording:%kodio-version%")
         }
     }
 }
@@ -77,7 +82,7 @@ kotlin {
 
 ## Optional modules {id="optional-modules"}
 
-Kodio provides additional modules for Compose integration:
+Kodio provides additional modules for recording and Compose integration:
 
 <tabs>
 <tab title="Version Catalog" group-key="catalog">
@@ -86,6 +91,9 @@ Kodio provides additional modules for Compose integration:
 commonMain.dependencies {
     // Core (required)
     implementation(libs.kodio.core)
+    
+    // Microphone recording
+    implementation(libs.kodio.recording)
     
     // Compose state holders + AudioWaveform
     implementation(libs.kodio.compose)
@@ -109,6 +117,9 @@ commonMain.dependencies {
     // Core (required)
     implementation("space.kodio:core:%kodio-version%")
     
+    // Microphone recording
+    implementation("space.kodio:recording:%kodio-version%")
+    
     // Compose state holders + AudioWaveform
     implementation("space.kodio.extensions:compose:%kodio-version%")
     
@@ -130,19 +141,24 @@ commonMain.dependencies {
 
 | Module | Contents | When to use |
 |--------|----------|-------------|
-| `core` | Recording, playback, file I/O | Always required |
+| `core` | Playback, file I/O | Always required |
+| `recording` | `Kodio.record`, `Kodio.recorder`, `Kodio.listInputDevices`, `Kodio.microphonePermission` | Apps that record audio |
 | `compose` | `rememberRecorderState`, `rememberPlayerState`, `AudioWaveform` | Compose Multiplatform apps |
 | `compose-material3` | `RecordAudioButton`, `PlayAudioButton`, `ErrorDialog` | Quick Material 3 UIs |
 | `transcription` | `OpenAIWhisperEngine`, `AudioFlow.transcribe()` | Speech-to-text transcription |
 | `ktor` | `sendOverWebSocket`, `receiveAudioFlowFromWebSocket` | Stream `AudioFlow` over WebSockets |
 
+The `compose`, `compose-material3` and `transcription` modules bring `recording` with them. `ktor` does not.
+
 ## Verify installation {id="verify"}
 
-After syncing Gradle, verify the installation by importing Kodio:
+After syncing Gradle, verify the installation by importing Kodio. This check records, so it needs the `recording` module:
 
 ```kotlin
 import space.kodio.core.Kodio
 import space.kodio.core.AudioQuality
+import space.kodio.core.record
+import kotlin.time.Duration.Companion.seconds
 
 suspend fun test() {
     // If this compiles, you're good!

@@ -59,6 +59,7 @@ kotlin {
             dependencies {
                 // Project Libraries
                 implementation(projects.kodio.kodioCore)
+                api(projects.kodio.kodioRecording)
                 // Compose Libraries
                 implementation(libs.compose.ui)
                 implementation(libs.compose.foundation)

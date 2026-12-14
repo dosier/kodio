@@ -10,8 +10,10 @@ Direct session access for advanced use cases like custom audio processing pipeli
 
 ## Recording session {id="recording-session"}
 
+Recording sessions come from `SystemAudioRecordingSystem`, which is in the `space.kodio:recording` artifact.
+
 ```kotlin
-val session = SystemAudioSystem.createRecordingSession()
+val session = SystemAudioRecordingSystem.createRecordingSession()
 
 session.start()
 delay(5.seconds)
@@ -24,7 +26,7 @@ val recording = AudioRecording.fromAudioFlow(audioFlow!!)
 You can request a specific audio format. The platform will try to honor it, falling back to a supported format if necessary:
 
 ```kotlin
-val session = SystemAudioSystem.createRecordingSession(
+val session = SystemAudioRecordingSystem.createRecordingSession(
     requestedFormat = AudioFormat(
         sampleRate = 16000,
         channels = Channels.Mono,
@@ -49,7 +51,7 @@ session.stop()
 Process audio in real-time while recording:
 
 ```kotlin
-val session = SystemAudioSystem.createRecordingSession()
+val session = SystemAudioRecordingSystem.createRecordingSession()
 session.start()
 
 session.audioFlow.value?.collect { chunk ->
@@ -73,14 +75,18 @@ val audioFlow = AudioFlow(
 
 ## SystemAudioSystem {id="system-audio"}
 
+`SystemAudioSystem` (in `core`) handles output devices and playback. `SystemAudioRecordingSystem` (in `recording`) handles input devices, the microphone permission and recording.
+
 ```kotlin
-val inputs = SystemAudioSystem.listInputDevices()
 val outputs = SystemAudioSystem.listOutputDevices()
-val recordingSession = SystemAudioSystem.createRecordingSession(
-    requestedDevice = device,
+val playbackSession = SystemAudioSystem.createPlaybackSession(outputs.first())
+
+val inputs = SystemAudioRecordingSystem.listInputDevices()
+val permission = SystemAudioRecordingSystem.permissionManager
+val recordingSession = SystemAudioRecordingSystem.createRecordingSession(
+    requestedDevice = inputs.first(),
     requestedFormat = AudioQuality.Voice.format
 )
-val playbackSession = SystemAudioSystem.createPlaybackSession(device)
 ```
 
 <seealso style="cards">

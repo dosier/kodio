@@ -8,6 +8,8 @@
 
 Each platform has specific requirements for audio recording. This guide walks you through the setup for each supported platform.
 
+Recording lives in the `space.kodio:recording` artifact. Add it next to `core` (see [Installation](Installation.md)) before following the steps below. Apps that only play audio skip the microphone steps: on Android they still call `Kodio.initialize(context)`, and on iOS they need no microphone usage description.
+
 ## Android {id="android"}
 
 Android requires both a manifest permission and runtime initialization.
@@ -35,6 +37,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 ```
+
+`Kodio.initialize(activity)` and `Kodio.onRequestPermissionsResult` come from the `recording` artifact, so the module containing your Activity must depend on it. With only `core` on its classpath, `Kodio.initialize(this)` resolves to the `Context` overload and does not set up the permission request.
 
 If you prefer initializing in your `Application` class, note that this only sets the application context. Permission handling must be wired separately from an Activity.
 
@@ -99,7 +103,7 @@ host-mic recording plus the emulator-recorded version so we can compare.
 
 ## iOS {id="ios"}
 
-iOS requires a usage description in your Info.plist explaining why your app needs microphone access.
+Apps that record need a usage description in Info.plist explaining why they need microphone access. An app that depends only on `core` references no microphone API on iOS, so it does not need this key.
 
 Open your Xcode project and locate `Info.plist` (or your app's info dictionary).
 

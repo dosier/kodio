@@ -9,7 +9,8 @@ import javax.sound.sampled.AudioSystem as JvmAudioSystem
 
 // AudioSystem extensions
 
-internal fun getMixer(device: AudioDevice) : Mixer {
+@InternalKodioApi
+fun getMixer(device: AudioDevice) : Mixer {
     val mixers = JvmAudioSystem.getMixerInfo()
         .filter { it.name == device.id }
         .map { JvmAudioSystem.getMixer(it) }
@@ -21,7 +22,8 @@ internal fun getMixer(device: AudioDevice) : Mixer {
 
 // Mixer extensions
 
-internal inline fun<reified T : DataLine> Mixer.getLine(format: AudioFormat) : T {
+@InternalKodioApi
+inline fun<reified T : DataLine> Mixer.getLine(format: AudioFormat) : T {
     try {
 
         val jvmFormat = format.toJvmAudioFormat()
@@ -32,12 +34,14 @@ internal inline fun<reified T : DataLine> Mixer.getLine(format: AudioFormat) : T
     }
 }
 
-internal inline fun<reified T : DataLine> Mixer.isSupported(format: AudioFormat) =
+@InternalKodioApi
+inline fun<reified T : DataLine> Mixer.isSupported(format: AudioFormat) =
     isLineSupported(DataLine.Info(T::class.java, format.toJvmAudioFormat()))
 
 // DataLine extensions
 
-internal inline fun<reified T : DataLine> T.open(format: AudioFormat) =
+@InternalKodioApi
+inline fun<reified T : DataLine> T.open(format: AudioFormat) =
     when(this) {
         is TargetDataLine -> { open(format.toJvmAudioFormat()) }
         is SourceDataLine -> { open(format.toJvmAudioFormat()) }

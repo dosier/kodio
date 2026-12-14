@@ -14,6 +14,7 @@ import space.kodio.core.AudioFormat
 import space.kodio.core.AudioPlaybackSession
 import space.kodio.core.AudioRecordingSession
 import space.kodio.core.SeekResult
+import space.kodio.core.SystemAudioRecordingSystem
 import space.kodio.core.SystemAudioSystem
 import space.kodio.core.io.decodeAsAudioFormat
 import space.kodio.core.io.encodeToByteArray
@@ -81,7 +82,7 @@ private fun createRecordingSession(
     format: AudioFormat? = null,
 ): COpaquePointer {
     val session = runBlocking {
-        SystemAudioSystem.createRecordingSession(device, format)
+        SystemAudioRecordingSystem.createRecordingSession(device, format)
     }
     return StableRef.create(session).asCPointer()
 }
@@ -444,7 +445,7 @@ fun macos_playback_session_release(ptr: COpaquePointer) {
 
 @CName("macos_list_input_devices")
 fun macos_list_input_devices(sizePtr: CPointer<LongVar>): CArrayPointer<ByteVar> =
-    listDevices(sizePtr, SystemAudioSystem::listInputDevices)
+    listDevices(sizePtr, SystemAudioRecordingSystem::listInputDevices)
 
 @CName("macos_list_output_devices")
 fun macos_list_output_devices(sizePtr: CPointer<LongVar>): CArrayPointer<ByteVar> =
