@@ -8,7 +8,7 @@
 
 Kodio is a Kotlin Multiplatform library for audio recording and playback. It provides a simple, coroutine-based API that works identically across all supported platforms.
 
-<img src="kodio-architecture.svg" alt="Kodio Architecture" width="706" border-effect="rounded"/>
+<img src="kodio-architecture.svg" alt="Kodio architecture: your app uses the required core module, which wraps the audio API of each platform, plus the optional compose and compose-material3 extensions and the experimental ktor and transcription extensions" width="706" border-effect="rounded"/>
 
 ## Add the dependency {id="add-dependency"}
 
@@ -104,7 +104,10 @@ Compose Multiplatform state holders (<code>rememberRecorderState</code>, <code>r
 Pre-built Material 3 UI components like <code>RecordAudioButton</code>, <code>PlayAudioButton</code>, and <code>ErrorDialog</code>.
 </def>
 <def title="space.kodio.extensions:transcription">
-Audio transcription using OpenAI Whisper API. Provides <code>OpenAIWhisperEngine</code> and the <code>AudioFlow.transcribe()</code> extension.
+Experimental. Audio transcription using OpenAI Whisper API. Provides <code>OpenAIWhisperEngine</code> and the <code>AudioFlow.transcribe()</code> extension.
+</def>
+<def title="space.kodio.extensions:ktor">
+Experimental. Adapters for streaming an <code>AudioFlow</code> over Ktor WebSockets. See <a href="Ktor-Extension.md"/>.
 </def>
 </deflist>
 

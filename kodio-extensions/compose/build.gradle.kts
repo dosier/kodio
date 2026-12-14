@@ -22,7 +22,10 @@ kodioPublishing {
 
 kotlin {
     jvm()
-    androidLibrary {
+    // Match kodio-core, whose JVM classes target Java 22 (FFM API); otherwise
+    // jvmTest runs on whatever JDK launches Gradle and can't load them.
+    jvmToolchain(22)
+    android {
         namespace = "space.kodio.extensions.compose"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -58,18 +61,17 @@ kotlin {
                 implementation(projects.kodio.kodioCore)
                 api(projects.kodio.kodioRecording)
                 // Compose Libraries
-                implementation(compose.ui)
-                implementation(compose.foundation)
-                implementation(compose.components.resources)
-                implementation(compose.components.uiToolingPreview)
+                implementation(libs.compose.ui)
+                implementation(libs.compose.foundation)
+                implementation(libs.compose.components.resources)
+                implementation(libs.compose.components.uiToolingPreview)
             }
         }
         commonTest {
             dependencies {
                 implementation(libs.kotlin.test)
                 implementation(libs.kotlinx.coroutines.test)
-                @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
-                implementation(compose.uiTest)
+                implementation(libs.compose.ui.test)
             }
         }
         jvmTest {
@@ -83,8 +85,7 @@ kotlin {
                 implementation(libs.androidx.core.ktx)
             }
         }
-        @Suppress("unused")
-        val webMain by getting {
+        webMain {
             dependencies {
                 implementation(libs.kotlin.browser.v202575)
             }

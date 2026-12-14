@@ -21,7 +21,10 @@ kodioPublishing {
 
 kotlin {
     jvm()
-    androidLibrary {
+    // Match kodio-core, whose JVM classes target Java 22 (FFM API); otherwise
+    // jvmTest runs on whatever JDK launches Gradle and can't load them.
+    jvmToolchain(22)
+    android {
         namespace = "space.kodio.transcription"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -80,7 +83,7 @@ kotlin {
                 implementation(libs.ktor.client.okhttp)
             }
         }
-        val jvmTest by getting {
+        jvmTest {
             dependencies {
                 // JUnit 4 runner + Assume for the live OpenAI integration test.
                 implementation(libs.kotlin.testJunit)
@@ -97,8 +100,7 @@ kotlin {
                 implementation(libs.ktor.client.darwin)
             }
         }
-        @Suppress("unused")
-        val webMain by getting {
+        webMain {
             dependencies {
                 implementation(libs.ktor.client.js)
             }

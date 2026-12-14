@@ -1,85 +1,92 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400">
-  <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#1a1a2e;stop-opacity:1" />
-      <stop offset="100%" style="stop-color:#16213e;stop-opacity:1" />
-    </linearGradient>
-    <linearGradient id="coreGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#00d4ff;stop-opacity:1" />
-      <stop offset="100%" style="stop-color:#0099cc;stop-opacity:1" />
-    </linearGradient>
-    <linearGradient id="composeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#a855f7;stop-opacity:1" />
-      <stop offset="100%" style="stop-color:#7c3aed;stop-opacity:1" />
-    </linearGradient>
-    <linearGradient id="m3Grad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#fb923c;stop-opacity:1" />
-      <stop offset="100%" style="stop-color:#ea580c;stop-opacity:1" />
-    </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="2" dy="4" stdDeviation="4" flood-opacity="0.3"/>
-    </filter>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 776 322" role="img" aria-labelledby="title desc">
+  <title id="title">Kodio architecture</title>
+  <desc id="desc">Your app uses the required core module and, optionally, the compose and compose-material3 extensions. The ktor and transcription extensions are experimental. Core wraps the audio API of each platform: Android, iOS, macOS, JVM and the browser.</desc>
 
-  <!-- Background -->
-  <rect width="800" height="400" fill="url(#bgGrad)" rx="12"/>
+  <!-- Colours: the dark variant (kodio-architecture_dark.svg) differs only in this block. -->
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+    .tier { font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; fill: #6F6F73; }
+    .hint { font-size: 11px; fill: #8B8B8F; }
+    .name { font-size: 13.5px; font-weight: 600; fill: #19191C; }
+    .desc { font-size: 12px; fill: #5E5E61; }
+    .box  { fill: #F7F7F8; stroke: #D1D1D2; }
+    .ext  { fill: #F1EFFF; stroke: #B5ABFF; }
+    .exp  { fill: #FBFAFF; stroke: #B5ABFF; stroke-dasharray: 5 4; }
+    .core { fill: #6B57FF; stroke: #6B57FF; }
+    .pill { fill: #FFFFFF; fill-opacity: 0.16; }
+    .on-core   { fill: #FFFFFF; }
+    .pill-text { font-size: 11.5px; fill: #FFFFFF; text-anchor: middle; }
+  </style>
 
-  <!-- Title -->
-  <text x="400" y="40" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="24" font-weight="bold">Kodio Architecture</text>
+  <!-- Tier labels -->
+  <g class="sans">
+    <text class="tier" x="16" y="38">YOUR CODE</text>
+    <text class="tier" x="16" y="96">EXTENSIONS</text>
+    <text class="hint" x="16" y="113">optional</text>
+    <text class="tier" x="16" y="212">CORE</text>
+    <text class="hint" x="16" y="229">required</text>
+    <text class="tier" x="16" y="278">PLATFORMS</text>
+  </g>
 
-  <!-- Your App Layer -->
-  <rect x="250" y="70" width="300" height="50" rx="8" fill="#374151" filter="url(#shadow)"/>
-  <text x="400" y="102" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="16" font-weight="600">📱 Your App</text>
+  <!-- Your app -->
+  <rect class="box" x="108" y="16" width="652" height="50" rx="8"/>
+  <text class="sans name" x="124" y="38">Your app</text>
+  <text class="sans desc" x="124" y="55">Shared Kotlin code in commonMain</text>
 
-  <!-- Arrow down -->
-  <path d="M400 125 L400 145 L390 140 M400 145 L410 140" stroke="#6b7280" stroke-width="2" fill="none"/>
+  <!-- Extensions: compose-material3 sits on compose; all of them sit on core -->
+  <rect class="ext" x="108" y="74" width="212" height="50" rx="8"/>
+  <text class="mono name" x="124" y="96">compose-material3</text>
+  <text class="sans desc" x="124" y="113">Material 3 components</text>
 
-  <!-- Compose Material3 -->
-  <rect x="500" y="155" width="180" height="55" rx="8" fill="url(#m3Grad)" filter="url(#shadow)"/>
-  <text x="590" y="178" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="13" font-weight="600">🎨 compose-material3</text>
-  <text x="590" y="198" text-anchor="middle" fill="#fff8" font-family="system-ui, sans-serif" font-size="11">UI Components</text>
+  <rect class="ext" x="108" y="132" width="212" height="50" rx="8"/>
+  <text class="mono name" x="124" y="154">compose</text>
+  <text class="sans desc" x="124" y="171">State holders and waveform</text>
 
-  <!-- Compose Extension -->
-  <rect x="310" y="155" width="180" height="55" rx="8" fill="url(#composeGrad)" filter="url(#shadow)"/>
-  <text x="400" y="178" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="13" font-weight="600">🔄 compose</text>
-  <text x="400" y="198" text-anchor="middle" fill="#fff8" font-family="system-ui, sans-serif" font-size="11">State Holders</text>
+  <!-- Experimental extensions: dashed outline -->
+  <text class="sans tier" x="330" y="103">EXPERIMENTAL</text>
+  <text class="sans hint" x="330" y="120">API may change between releases</text>
 
-  <!-- Arrows -->
-  <path d="M400 215 L400 235 L390 230 M400 235 L410 230" stroke="#6b7280" stroke-width="2" fill="none"/>
-  <path d="M590 215 L590 235 L590 250 L510 250 L510 240 M510 250 L520 245" stroke="#6b7280" stroke-width="2" fill="none"/>
+  <rect class="exp" x="328" y="132" width="212" height="50" rx="8"/>
+  <text class="mono name" x="344" y="154">ktor</text>
+  <text class="sans desc" x="344" y="171">AudioFlow over WebSocket</text>
+
+  <rect class="exp" x="548" y="132" width="212" height="50" rx="8"/>
+  <text class="mono name" x="564" y="154">transcription</text>
+  <text class="sans desc" x="564" y="171">Speech to text via Whisper</text>
 
   <!-- Core -->
-  <rect x="120" y="245" width="560" height="70" rx="8" fill="url(#coreGrad)" filter="url(#shadow)"/>
-  <text x="400" y="275" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="16" font-weight="600">🎙️ kodio-core</text>
-  <text x="400" y="298" text-anchor="middle" fill="#fff8" font-family="system-ui, sans-serif" font-size="12">Recording • Playback • Audio Formats • Permissions</text>
+  <rect class="core" x="108" y="190" width="652" height="58" rx="8"/>
+  <text class="mono name on-core" x="124" y="212">core</text>
+  <g class="sans">
+    <rect class="pill" x="124" y="221" width="84" height="19" rx="9.5"/>
+    <text class="pill-text" x="166" y="234.5">Recording</text>
+    <rect class="pill" x="214" y="221" width="78" height="19" rx="9.5"/>
+    <text class="pill-text" x="253" y="234.5">Playback</text>
+    <rect class="pill" x="298" y="221" width="212" height="19" rx="9.5"/>
+    <text class="pill-text" x="404" y="234.5">File I/O: WAV, AIFF, AU, MP3</text>
+    <rect class="pill" x="516" y="221" width="132" height="19" rx="9.5"/>
+    <text class="pill-text" x="582" y="234.5">Format conversion</text>
+  </g>
 
-  <!-- Arrow to platforms -->
-  <path d="M400 320 L400 340 L390 335 M400 340 L410 335" stroke="#6b7280" stroke-width="2" fill="none"/>
+  <!-- Platforms, with the audio API core uses on each -->
+  <rect class="box" x="108" y="256" width="124" height="50" rx="8"/>
+  <text class="sans name" x="124" y="278">Android</text>
+  <text class="sans desc" x="124" y="295">android.media</text>
 
-  <!-- Platforms -->
-  <rect x="80" y="350" width="100" height="35" rx="6" fill="#22c55e" filter="url(#shadow)"/>
-  <text x="130" y="373" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="12" font-weight="600">🤖 Android</text>
+  <rect class="box" x="240" y="256" width="124" height="50" rx="8"/>
+  <text class="sans name" x="256" y="278">iOS</text>
+  <text class="sans desc" x="256" y="295">AVAudioEngine</text>
 
-  <rect x="195" y="350" width="100" height="35" rx="6" fill="#6b7280" filter="url(#shadow)"/>
-  <text x="245" y="373" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="12" font-weight="600">🍎 iOS</text>
+  <rect class="box" x="372" y="256" width="124" height="50" rx="8"/>
+  <text class="sans name" x="388" y="278">macOS</text>
+  <text class="sans desc" x="388" y="295">AudioQueue</text>
 
-  <rect x="310" y="350" width="100" height="35" rx="6" fill="#3b82f6" filter="url(#shadow)"/>
-  <text x="360" y="373" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="12" font-weight="600">☕ JVM</text>
+  <rect class="box" x="504" y="256" width="124" height="50" rx="8"/>
+  <text class="sans name" x="520" y="278">JVM</text>
+  <text class="sans desc" x="520" y="295">Java Sound</text>
 
-  <rect x="425" y="350" width="100" height="35" rx="6" fill="#64748b" filter="url(#shadow)"/>
-  <text x="475" y="373" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="12" font-weight="600">🍏 macOS</text>
-
-  <rect x="540" y="350" width="100" height="35" rx="6" fill="#f59e0b" filter="url(#shadow)"/>
-  <text x="590" y="373" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="12" font-weight="600">🌐 Web</text>
-
-  <rect x="655" y="350" width="65" height="35" rx="6" fill="#ef4444" filter="url(#shadow)"/>
-  <text x="687" y="373" text-anchor="middle" fill="#ffffff" font-family="system-ui, sans-serif" font-size="11" font-weight="600">Wasm</text>
-
-  <!-- Connecting lines to platforms -->
-  <path d="M200 320 L130 345" stroke="#6b7280" stroke-width="1.5" fill="none" stroke-dasharray="4"/>
-  <path d="M280 320 L245 345" stroke="#6b7280" stroke-width="1.5" fill="none" stroke-dasharray="4"/>
-  <path d="M360 320 L360 345" stroke="#6b7280" stroke-width="1.5" fill="none" stroke-dasharray="4"/>
-  <path d="M440 320 L475 345" stroke="#6b7280" stroke-width="1.5" fill="none" stroke-dasharray="4"/>
-  <path d="M520 320 L590 345" stroke="#6b7280" stroke-width="1.5" fill="none" stroke-dasharray="4"/>
-  <path d="M600 320 L687 345" stroke="#6b7280" stroke-width="1.5" fill="none" stroke-dasharray="4"/>
+  <rect class="box" x="636" y="256" width="124" height="50" rx="8"/>
+  <text class="sans name" x="652" y="278">JS · Wasm</text>
+  <text class="sans desc" x="652" y="295">Web Audio API</text>
 </svg>
