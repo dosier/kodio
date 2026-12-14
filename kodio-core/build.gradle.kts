@@ -86,6 +86,17 @@ kotlin {
     }
 }
 
+// recording calls core's @InternalKodioApi helpers, some of them inline, so it
+// only works against the core it was built with. recording already requires
+// that core; this constraint makes core pull recording up to its own version
+// too, so whichever of the two a consumer bumps, Gradle resolves both to one
+// version.
+dependencies {
+    constraints {
+        add("commonMainApi", "space.kodio:recording:${property("kodio.version")}")
+    }
+}
+
 val nativeLibsDir = "space/kodio/core/natives"
 val nativeProcessingProject = project(":kodio-native:audio-processing")
 
