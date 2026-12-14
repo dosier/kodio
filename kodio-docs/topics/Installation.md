@@ -36,6 +36,8 @@ kodio-core = { module = "space.kodio:core", version.ref = "kodio" }
 kodio-recording = { module = "space.kodio:recording", version.ref = "kodio" }
 kodio-compose = { module = "space.kodio.extensions:compose", version.ref = "kodio" }
 kodio-compose-material3 = { module = "space.kodio.extensions:compose-material3", version.ref = "kodio" }
+kodio-compose-recording = { module = "space.kodio.extensions:compose-recording", version.ref = "kodio" }
+kodio-compose-material3-recording = { module = "space.kodio.extensions:compose-material3-recording", version.ref = "kodio" }
 kodio-transcription = { module = "space.kodio.extensions:transcription", version.ref = "kodio" }
 kodio-ktor = { module = "space.kodio.extensions:ktor", version.ref = "kodio" }
 ```
@@ -95,11 +97,17 @@ commonMain.dependencies {
     // Microphone recording
     implementation(libs.kodio.recording)
     
-    // Compose state holders + AudioWaveform
+    // Compose PlayerState + AudioWaveform
     implementation(libs.kodio.compose)
     
-    // Material 3 UI components
+    // Compose RecorderState
+    implementation(libs.kodio.compose.recording)
+    
+    // Material 3 PlayAudioButton + ErrorDialog
     implementation(libs.kodio.compose.material3)
+    
+    // Material 3 RecordAudioButton + AudioPermissionButton
+    implementation(libs.kodio.compose.material3.recording)
     
     // Audio transcription (OpenAI Whisper)
     implementation(libs.kodio.transcription)
@@ -120,11 +128,17 @@ commonMain.dependencies {
     // Microphone recording
     implementation("space.kodio:recording:%kodio-version%")
     
-    // Compose state holders + AudioWaveform
+    // Compose PlayerState + AudioWaveform
     implementation("space.kodio.extensions:compose:%kodio-version%")
     
-    // Material 3 UI components
+    // Compose RecorderState
+    implementation("space.kodio.extensions:compose-recording:%kodio-version%")
+    
+    // Material 3 PlayAudioButton + ErrorDialog
     implementation("space.kodio.extensions:compose-material3:%kodio-version%")
+    
+    // Material 3 RecordAudioButton + AudioPermissionButton
+    implementation("space.kodio.extensions:compose-material3-recording:%kodio-version%")
     
     // Audio transcription (OpenAI Whisper)
     implementation("space.kodio.extensions:transcription:%kodio-version%")
@@ -143,12 +157,14 @@ commonMain.dependencies {
 |--------|----------|-------------|
 | `core` | Playback, file I/O | Always required |
 | `recording` | `Kodio.record`, `Kodio.recorder`, `Kodio.listInputDevices`, `Kodio.microphonePermission` | Apps that record audio |
-| `compose` | `rememberRecorderState`, `rememberPlayerState`, `AudioWaveform` | Compose Multiplatform apps |
-| `compose-material3` | `RecordAudioButton`, `PlayAudioButton`, `ErrorDialog` | Quick Material 3 UIs |
+| `compose` | `rememberPlayerState`, `AudioWaveform` | Compose Multiplatform apps |
+| `compose-recording` | `rememberRecorderState` | Compose apps that record |
+| `compose-material3` | `PlayAudioButton`, `ErrorDialog` | Quick Material 3 UIs |
+| `compose-material3-recording` | `RecordAudioButton`, `AudioPermissionButton` | Quick Material 3 UIs that record |
 | `transcription` | `OpenAIWhisperEngine`, `AudioFlow.transcribe()` | Speech-to-text transcription |
 | `ktor` | `sendOverWebSocket`, `receiveAudioFlowFromWebSocket` | Stream `AudioFlow` over WebSockets |
 
-The `compose`, `compose-material3` and `transcription` modules bring `recording` with them. `ktor` does not.
+The `compose-recording`, `compose-material3-recording` and `transcription` modules bring `recording` with them. `compose`, `compose-material3` and `ktor` do not, so a playback-only app that uses them links no microphone API on iOS.
 
 ## Verify installation {id="verify"}
 

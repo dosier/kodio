@@ -67,8 +67,10 @@ kodio/
 ├── kodio-core/               # Core audio library (playback, formats, file I/O)
 ├── kodio-recording/          # Recording, microphone permission, input devices
 ├── kodio-extensions/
-│   ├── compose/              # Compose UI state holders and waveform
-│   ├── compose-material3/    # Material 3 themed components
+│   ├── compose/              # Compose PlayerState and waveform (no recording)
+│   ├── compose-recording/    # Compose RecorderState
+│   ├── compose-material3/    # Material 3 playback and error components (no recording)
+│   ├── compose-material3-recording/ # Material 3 recording components
 │   ├── ktor/                 # Ktor WebSocket streaming of AudioFlow
 │   └── transcription/        # Audio transcription (OpenAI Whisper)
 ├── kodio-native/             # Native platform code (permissions, processing)
@@ -122,6 +124,8 @@ Kodio uses [Vanniktech Maven Publish Plugin](https://github.com/vanniktech/gradl
 | Recording | `space.kodio:recording` |
 | Compose | `space.kodio.extensions:compose` |
 | Compose Material3 | `space.kodio.extensions:compose-material3` |
+| Compose Recording | `space.kodio.extensions:compose-recording` |
+| Compose Material3 Recording | `space.kodio.extensions:compose-material3-recording` |
 | Transcription | `space.kodio.extensions:transcription` |
 | Ktor | `space.kodio.extensions:ktor` |
 

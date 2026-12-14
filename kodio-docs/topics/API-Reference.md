@@ -180,7 +180,10 @@ AudioError.Unknown(originalCause)
 ## Compose {id="compose"}
 
 ```kotlin
+// compose-recording
 rememberRecorderState(quality?, device?, liveWaveformGain?, onRecordingComplete?)
+
+// compose
 rememberPlayerState(device?, onPlaybackComplete?)
 rememberPlayerState(recording, device?, onPlaybackComplete?)
 
@@ -190,9 +193,12 @@ AudioWaveform(amplitudes, modifier?, style?, colors?, progress?, onProgressChang
 ## Material 3 {id="material3"}
 
 ```kotlin
+// compose-material3-recording
 RecordAudioButton(modifier?, state?, showWaveform?)
-PlayAudioButton(recording, modifier?, state?, showWaveform?)
 AudioPermissionButton(state, modifier?)
+
+// compose-material3
+PlayAudioButton(recording, modifier?, state?, showWaveform?)
 ErrorDialog(error, onDismiss)
 ```
 

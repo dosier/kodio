@@ -23,6 +23,8 @@ Kodio releases are tag-driven and automated via GitHub Actions. The full step-by
 | Recording | `space.kodio:recording` |
 | Compose | `space.kodio.extensions:compose` |
 | Compose Material3 | `space.kodio.extensions:compose-material3` |
+| Compose Recording | `space.kodio.extensions:compose-recording` |
+| Compose Material3 Recording | `space.kodio.extensions:compose-material3-recording` |
 | Transcription | `space.kodio.extensions:transcription` |
 | Ktor | `space.kodio.extensions:ktor` |
 

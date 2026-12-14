@@ -17,7 +17,7 @@ Recording lives in its own artifact, `space.kodio:recording`. Add it next to `co
 implementation("space.kodio:recording:%kodio-version%")
 ```
 
-The `compose`, `compose-material3` and `transcription` extensions already include it.
+The `compose-recording`, `compose-material3-recording` and `transcription` extensions already include it.
 
 `Kodio.record()`, `Kodio.recorder()`, `Kodio.listInputDevices()` and `Kodio.microphonePermission` are extensions in the `space.kodio.core` package. Files outside that package need an import (or `import space.kodio.core.*`):
 

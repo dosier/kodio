@@ -40,12 +40,31 @@ Other changes:
 - Android: `AndroidAudioSystem.permissionManager` is gone. Use
   `AndroidAudioPermissionManager`.
 
-The `compose`, `compose-material3` and `transcription` extensions bring
-`recording` with them. The `ktor` extension does not.
+The Compose extensions are split the same way. The recording pieces moved to
+new artifacts; their packages did not change, so imports keep working:
+
+| Moved | From | To |
+|-------|------|----|
+| `RecorderState`, `rememberRecorderState` | `compose` | `space.kodio.extensions:compose-recording` |
+| `RecordAudioButton`, `AudioPermissionButton` | `compose-material3` | `space.kodio.extensions:compose-material3-recording` |
+
+If you use any of them, add the new artifact:
+
+```kotlin
+implementation("space.kodio.extensions:compose-recording:%kodio-version%")
+// Material 3 recording components (includes compose-recording)
+implementation("space.kodio.extensions:compose-material3-recording:%kodio-version%")
+```
+
+The `compose-recording`, `compose-material3-recording` and `transcription`
+extensions bring `recording` with them. `compose`, `compose-material3` and
+`ktor` do not.
 
 ### If your app only plays audio {id="0-4-0-playback"}
 
-No source changes.
+No source changes. Depend on `core`, and on `compose` or `compose-material3`
+if you use `PlayerState`, `AudioWaveform`, `PlayAudioButton` or `ErrorDialog`.
+None of these link a microphone API on iOS.
 
 - Web: `Kodio.listOutputDevices()` no longer asks for the microphone permission
   and returns an empty list until the page holds it.
