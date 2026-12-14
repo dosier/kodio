@@ -23,9 +23,9 @@ The recording entry points are extension functions in the `space.kodio:recording
 
 ```kotlin
 // Recording
-suspend fun Kodio.record(duration: Duration, quality: AudioQuality = Default, device: Input? = null): AudioRecording
-suspend fun <T> Kodio.record(quality: AudioQuality = Default, device: Input? = null, block: suspend (Recorder) -> T): T
-suspend fun Kodio.recorder(quality: AudioQuality = Default, device: Input? = null): Recorder
+suspend fun Kodio.record(duration: Duration, quality: AudioQuality = Default, device: Input? = null, inputProcessing: InputProcessing = PlatformDefault): AudioRecording
+suspend fun <T> Kodio.record(quality: AudioQuality = Default, device: Input? = null, inputProcessing: InputProcessing = PlatformDefault, block: suspend (Recorder) -> T): T
+suspend fun Kodio.recorder(quality: AudioQuality = Default, device: Input? = null, inputProcessing: InputProcessing = PlatformDefault): Recorder
 
 // Devices
 suspend fun Kodio.listInputDevices(): List<AudioDevice.Input>
