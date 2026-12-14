@@ -21,7 +21,7 @@ kodioPublishing {
 kotlin {
     jvm()
     jvmToolchain(22)
-    androidLibrary {
+    android {
         namespace = "space.kodio.recording"
         compileSdk = libs.versions.android.compileSdk.get().toInt()
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -72,8 +72,7 @@ kotlin {
                 implementation(libs.androidx.core.ktx)
             }
         }
-        @Suppress("unused")
-        val webMain by getting {
+        webMain {
             dependencies {
                 implementation(libs.kotlin.browser.v202575)
             }
