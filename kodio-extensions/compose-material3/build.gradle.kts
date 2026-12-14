@@ -59,8 +59,10 @@ kotlin {
             dependencies {
                 api(projects.kodio.kodioExtensions.compose)
                 // Project Libraries
+                // Playback and error UI only: no kodio-recording, so a playback-only
+                // app links no microphone API. RecordAudioButton and
+                // AudioPermissionButton live in compose-material3-recording.
                 implementation(projects.kodio.kodioCore)
-                implementation(projects.kodio.kodioRecording)
                 implementation(libs.compose.material3)
                 implementation(libs.material.icons)
             }

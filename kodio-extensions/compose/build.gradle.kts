@@ -55,11 +55,15 @@ kotlin {
         browser()
     }
     sourceSets {
+        all {
+            languageSettings.optIn("space.kodio.core.InternalKodioApi")
+        }
         commonMain {
             dependencies {
                 // Project Libraries
+                // Playback and waveform only: no kodio-recording, so a playback-only
+                // app links no microphone API. RecorderState lives in compose-recording.
                 implementation(projects.kodio.kodioCore)
-                api(projects.kodio.kodioRecording)
                 // Compose Libraries
                 implementation(libs.compose.ui)
                 implementation(libs.compose.foundation)
