@@ -41,7 +41,7 @@ Other changes:
   `AndroidAudioPermissionManager`.
 
 The `compose`, `compose-material3` and `transcription` extensions bring
-`recording` with them.
+`recording` with them. The `ktor` extension does not.
 
 ### If your app only plays audio {id="0-4-0-playback"}
 

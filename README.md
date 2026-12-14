@@ -33,6 +33,7 @@
 
 ```kotlin
 import space.kodio.core.Kodio
+import space.kodio.core.record
 import kotlin.time.Duration.Companion.seconds
 
 suspend fun main() {
@@ -53,6 +54,9 @@ suspend fun main() {
 dependencies {
     // Core library (required)
     implementation("space.kodio:core:0.3.0")
+    
+    // Recording and microphone permissions (needed to record)
+    implementation("space.kodio:recording:0.3.0")
     
     // Optional: Compose state holders and waveform
     implementation("space.kodio.extensions:compose:0.3.0")

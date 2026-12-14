@@ -8,6 +8,10 @@
         Part of the kodio-core module
     </primary-label>
     
+    <primary-label id="recording" short-name="Recording" name="Recording Module" color="green">
+        Part of the kodio-recording module
+    </primary-label>
+    
     <primary-label id="compose" short-name="Compose" name="Compose Module" color="purple">
         Part of the kodio-compose module
     </primary-label>

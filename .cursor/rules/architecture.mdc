@@ -2,6 +2,7 @@
 description: Kodio KMP audio library architecture, module boundaries, and development patterns
 globs:
   - "kodio-core/src/**/*.kt"
+  - "kodio-recording/src/**/*.kt"
   - "kodio-extensions/**/*.kt"
   - "kodio-native/**/*.kt"
   - "kodio-sample-app/**/*.kt"

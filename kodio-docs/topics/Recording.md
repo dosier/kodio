@@ -1,13 +1,30 @@
 [//]: # (title: Recording)
 
 <show-structure for="chapter" depth="2"/>
-<primary-label ref="core"/>
+<primary-label ref="recording"/>
 
 <tldr>
 <p><b>Record audio</b> with <code>Kodio.record()</code> for timed recording or <code>Kodio.recorder()</code> for manual control.</p>
 </tldr>
 
 Kodio provides two approaches to recording: a simple one-liner for timed recording, and a more flexible `Recorder` class for manual control.
+
+## Setup {id="setup"}
+
+Recording lives in its own artifact, `space.kodio:recording`. Add it next to `core`, at the same version:
+
+```kotlin
+implementation("space.kodio:recording:%kodio-version%")
+```
+
+The `compose`, `compose-material3` and `transcription` extensions already include it.
+
+`Kodio.record()`, `Kodio.recorder()`, `Kodio.listInputDevices()` and `Kodio.microphonePermission` are extensions in the `space.kodio.core` package. Files outside that package need an import (or `import space.kodio.core.*`):
+
+```kotlin
+import space.kodio.core.record
+import space.kodio.core.recorder
+```
 
 ## Timed recording {id="timed"}
 

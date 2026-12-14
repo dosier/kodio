@@ -11,7 +11,7 @@ Kodio allows you to enumerate audio devices and direct recording or playback to 
 
 ## List available devices {id="list-devices"}
 
-`Kodio.listInputDevices()` and `Kodio.listOutputDevices()` are suspend functions. Call them from a coroutine:
+`Kodio.listInputDevices()` and `Kodio.listOutputDevices()` are suspend functions. `listInputDevices()` comes from the `recording` artifact (see [Recording](Recording.md#setup)). Call them from a coroutine:
 
 ```kotlin
 suspend fun listDevices() {
