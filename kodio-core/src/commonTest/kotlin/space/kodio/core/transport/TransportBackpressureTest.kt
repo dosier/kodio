@@ -26,7 +26,9 @@ import kotlin.time.Duration.Companion.seconds
  * Ingest backpressure on a ring: known-finite content over the growable cap must
  * play from offset 0 with every byte, while live content keeps evict-oldest.
  *
- * 8 kHz mono 16-bit: 16 bytes per millisecond. Ring capacity is 64 bytes (4 ms).
+ * 8 kHz mono 16-bit: 16 bytes per millisecond. Ring capacity is 64 bytes (4 ms):
+ * ingest keeps [reserve] = 32 bytes (2 ms) behind the cursor and runs at most
+ * [lookAhead] = 32 bytes ahead of it.
  */
 class TransportBackpressureTest {
 
@@ -42,6 +44,8 @@ class TransportBackpressureTest {
     )
 
     private val capacity = 64L
+    private val reserve = 32L
+    private val lookAhead = capacity - reserve
     private val total = 256
     private val config = PlaybackBufferConfig(maxBytes = capacity, maxDuration = 60.seconds)
 
@@ -99,9 +103,9 @@ class TransportBackpressureTest {
 
         val job = ingest(transport)
         runCurrent()
-        assertEquals(capacity, transport.buffer.writePosition, "ingest fills the ring, then waits")
+        assertEquals(lookAhead, transport.buffer.writePosition, "ingest fills the look-ahead, then waits")
         assertTrue(job.isActive, "ingest is suspended, not finished")
-        assertEquals(0L until capacity, transport.buffer.bufferedRange)
+        assertEquals(0L until lookAhead, transport.buffer.bufferedRange)
 
         drain(transport)
         job.join()
@@ -114,25 +118,44 @@ class TransportBackpressureTest {
         val job = ingest(transport)
         runCurrent()
 
-        assertEquals(48, transport.feed(48)) // cursor 48
+        assertEquals(32, transport.feed(32)) // cursor 32
         runCurrent()
-        assertEquals(48L until 112L, transport.buffer.bufferedRange, "ingest refilled up to cursor + capacity")
+        assertEquals(0L until 64L, transport.buffer.bufferedRange, "ingest refilled up to cursor + look-ahead")
 
-        assertEquals(SeekResult.Applied, transport.seekTo(4.milliseconds)) // 64: forward, inside
+        assertEquals(SeekResult.Applied, transport.seekTo(3.milliseconds)) // 48: forward, inside
         assertEquals(16, transport.feed(16))
-        assertEquals(64L, sink.writes.last().mediaByteOffset)
-        assertContentEquals(pattern(64, 16), sink.writes.last().bytes)
+        assertEquals(48L, sink.writes.last().mediaByteOffset)
+        assertContentEquals(pattern(48, 16), sink.writes.last().bytes)
 
-        // Ingest has not run since: 48 is still retained (ring [48, 112)).
-        val range = transport.buffer.bufferedRange
-        assertTrue(48L in range, "48 still retained: $range")
-        assertEquals(SeekResult.Applied, transport.seekTo(3.milliseconds)) // 48: backward, inside
+        assertEquals(SeekResult.Applied, transport.seekTo(2.milliseconds)) // 32: backward, inside
         runCurrent()
-        assertEquals(48L, transport.buffer.bufferedRange.first, "ingest must not evict the new cursor")
+        assertTrue(32L in transport.buffer.bufferedRange, "ingest must not evict the new cursor")
 
         drain(transport)
         job.join()
-        sink.assertContiguousFrom(48L, epoch = transport.seekEpoch)
+        sink.assertContiguousFrom(32L, epoch = transport.seekEpoch)
+    }
+
+    /** Regression: the ring used to refill to `[cursor, cursor + capacity)`, so any rewind failed. */
+    @Test
+    fun shortRewindDuringSteadyPlayback_applied() = runTest {
+        val (transport, sink) = controller(knownByteCount = total.toLong())
+        val job = ingest(transport)
+        repeat(8) {
+            runCurrent() // ingest runs between every read, as in real playback
+            assertEquals(16, transport.feed(16))
+        } // cursor 128
+        runCurrent()
+        assertEquals(128L - reserve until 128L + lookAhead, transport.buffer.bufferedRange)
+
+        assertEquals(SeekResult.Applied, transport.seekTo(7.milliseconds)) // 112: 1 ms back
+        assertEquals(112L, transport.readCursor)
+        runCurrent()
+        assertTrue(112L in transport.buffer.bufferedRange, "ingest must not overwrite the rewind target")
+
+        drain(transport)
+        job.join()
+        sink.assertContiguousFrom(112L, epoch = transport.seekEpoch)
     }
 
     @Test
@@ -142,13 +165,13 @@ class TransportBackpressureTest {
         repeat(8) {
             runCurrent()
             assertEquals(16, transport.feed(16))
-        } // cursor 128, ring [128, 192)
+        } // cursor 128, ring [96, 160)
         runCurrent()
-        assertEquals(128L until 192L, transport.buffer.bufferedRange)
+        assertEquals(96L until 160L, transport.buffer.bufferedRange)
         val flushes = sink.flushes.size
 
         assertEquals(SeekResult.Unsupported, transport.seekTo(0.milliseconds))
-        assertEquals(SeekResult.Unsupported, transport.seekTo(7.milliseconds)) // 112
+        assertEquals(SeekResult.Unsupported, transport.seekTo(5.milliseconds)) // 80
         assertEquals(128L, transport.readCursor)
         assertEquals(0L, transport.seekEpoch)
         assertEquals(flushes, sink.flushes.size, "rejected seek must not flush the device")
@@ -163,17 +186,17 @@ class TransportBackpressureTest {
         val (transport, sink) = controller(knownByteCount = total.toLong())
         val job = ingest(transport)
         runCurrent()
-        assertEquals(capacity, transport.buffer.writePosition)
+        assertEquals(lookAhead, transport.buffer.writePosition)
 
-        // 12 ms = 192 bytes, far past writePosition 64 and past the ring.
-        assertEquals(SeekResult.Applied, transport.seekTo(12.milliseconds))
-        assertEquals(192L, transport.readCursor)
+        // 14 ms = 224 bytes, far past writePosition 32 and past the ring.
+        assertEquals(SeekResult.Applied, transport.seekTo(14.milliseconds))
+        assertEquals(224L, transport.readCursor)
         runCurrent()
-        assertFalse(job.isActive, "ingest may skip ahead up to cursor + capacity, i.e. to EOS")
+        assertFalse(job.isActive, "ingest may skip ahead up to cursor + look-ahead, i.e. to EOS")
         assertEquals(192L until 256L, transport.buffer.bufferedRange)
 
         drain(transport)
-        sink.assertContiguousFrom(192L, epoch = transport.seekEpoch)
+        sink.assertContiguousFrom(224L, epoch = transport.seekEpoch)
     }
 
     @Test

@@ -358,6 +358,9 @@ class TransportPlaybackSessionTest {
     // --- Known-finite content over PlaybackBufferConfig.maxBytes (ring + backpressure) ---
 
     private val ringBytes = format.bytesForDuration(1.seconds) // 32 000
+
+    /** Ingest keeps half the ring behind the cursor for rewinds; the rest is look-ahead. */
+    private val lookAheadBytes = ringBytes / 2
     private val overCapConfig = PlaybackBufferConfig(maxBytes = ringBytes, maxDuration = 1.seconds)
 
     /** 10 s of PCM whose bytes encode their own offset, so gaps and corruption show. */
@@ -409,7 +412,7 @@ class TransportPlaybackSessionTest {
             feedHeld.first { it }
             while (true) {
                 val t = currentTransport()
-                if (t != null && t.buffer.writePosition >= t.readCursor + ringBytes) break
+                if (t != null && t.buffer.writePosition >= t.readCursor + lookAheadBytes) break
                 delay(5)
             }
         }
@@ -417,7 +420,7 @@ class TransportPlaybackSessionTest {
         val parkedAt = t.buffer.writePosition
         delay(50)
         assertEquals(parkedAt, t.buffer.writePosition, "ingest must wait while the ring is full")
-        assertEquals(t.readCursor + ringBytes, parkedAt, "ingest never runs past cursor + capacity")
+        assertEquals(t.readCursor + lookAheadBytes, parkedAt, "ingest never runs past cursor + look-ahead")
     }
 
     /** Regression: used to play only the last ring's worth and report Finished. */
@@ -440,7 +443,7 @@ class TransportPlaybackSessionTest {
         session.play()
         session.awaitIngestWaitingForSpace()
 
-        // Ring holds [0, cursor + 1 s) with cursor at ~160 ms: 500 ms is inside it.
+        // Ring holds [0, cursor + 0.5 s) with cursor at ~160 ms: 500 ms is inside it.
         assertEquals(SeekResult.Applied, session.seekTo(500.milliseconds))
         val epoch = assertNotNull(session.currentTransport()).seekEpoch
         session.holdFeed.value = false
@@ -498,7 +501,7 @@ class TransportPlaybackSessionTest {
         delay(100)
         assertIs<AudioPlaybackSession.State.Paused>(session.state.value)
         val t = assertNotNull(session.currentTransport())
-        assertEquals(t.readCursor + ringBytes, t.buffer.writePosition, "paused: ingest still waits")
+        assertEquals(t.readCursor + lookAheadBytes, t.buffer.writePosition, "paused: ingest still waits")
 
         session.resume()
         withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }

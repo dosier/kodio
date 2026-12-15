@@ -29,17 +29,21 @@ private val logger = namedLogger("TransportController")
  *
  * Known-finite content that does not fit the growable cap gets a
  * [PlaybackBufferMode.Ring]. Ingest must then use [appendAwaitingSpace], which
- * never writes more than `readCursor + capacity` and suspends until [feed] (or a
- * forward seek) frees space. The ring therefore never evicts audio that has not
- * played yet: playback starts at offset 0 and every byte reaches the sink.
+ * never writes past `readCursor + capacity - rewindReserve` and suspends until
+ * [feed] (or a forward seek) frees space. The ring therefore never evicts audio
+ * that has not played yet: playback starts at offset 0 and every byte reaches
+ * the sink. The last `rewindReserve` bytes (half the ring) are kept behind the
+ * cursor so short backward seeks still work during playback; the other half is
+ * look-ahead.
  * Live/unbounded content (`knownByteCount == null`) keeps evict-oldest: ingest
  * never waits, and a reader that falls behind is clamped forward.
  *
  * Seek on a backpressured ring:
- * - inside [PlaybackBuffer.bufferedRange]: applied.
+ * - inside [PlaybackBuffer.bufferedRange] (about half a ring back, half ahead
+ *   during steady playback): applied.
  * - ahead of [PlaybackBuffer.writePosition] (up to the expected end): applied as
- *   a pending cursor. Ingest may now run up to `target + capacity`, so it keeps
- *   decoding; the audio it writes before the target simply ages out of the ring.
+ *   a pending cursor. Ingest may now run up to `target + capacity - rewindReserve`,
+ *   so it keeps decoding; the audio it writes before the target ages out of the ring.
  * - behind the ring start (already evicted): [SeekResult.Unsupported]. The cursor
  *   does not move. Re-reading the source is the session's job, not this class's.
  *
@@ -69,6 +73,16 @@ internal class TransportController(
     /** Ring capacity when ingest must wait for the reader; `null` = never wait. */
     private val backpressureCapacity: Long? =
         (buffer.mode as? PlaybackBufferMode.Ring)?.capacityBytes?.takeIf { knownByteCount != null }
+
+    /**
+     * Bytes ingest leaves behind the read cursor on a backpressured ring (half the
+     * capacity, frame-aligned), so a short rewind stays inside the buffer.
+     */
+    private val rewindReserve: Long =
+        backpressureCapacity?.let { cap ->
+            val bpf = buffer.format.bytesPerFrame.coerceAtLeast(1).toLong()
+            (cap / 2 / bpf) * bpf
+        } ?: 0L
 
     /**
      * Guards the "how far may ingest write" decision against a concurrent backward
@@ -158,7 +172,7 @@ internal class TransportController(
         val capacity = backpressureCapacity ?: return wanted
         return spaceLock.withLock {
             val writePos = buffer.writePosition
-            val free = readCursorAtomic.load() + capacity - writePos
+            val free = readCursorAtomic.load() + capacity - rewindReserve - writePos
             val n = free.coerceIn(0L, wanted.toLong()).toInt()
             if (n > 0) reservedWriteEnd = writePos + n
             n

@@ -77,12 +77,14 @@ FLAC file:
 - Up to 64 MB (about 3 minutes of 48 kHz stereo float): the player keeps all
   of it. You can seek anywhere, also ahead of what was decoded so far.
 - Longer audio with a known length (a recording or a decoded file): the player
-  keeps a sliding window of the most recent 60 seconds (at most 64 MB).
+  keeps a sliding window of 60 seconds (at most 64 MB) around the play
+  position: up to 30 seconds already played and up to 30 seconds ahead.
   Decoding pauses when the window is full and continues as playback frees
   space, so the whole file still plays from the start. You can seek inside the
-  window and ahead of it. Seeking back past the start of the window returns
-  `Unsupported`. To start over, call `start()` once playback has finished, or
-  load the audio again.
+  window (for example, back 10 seconds) and ahead of it. Seeking back past the
+  start of the window returns `Unsupported` and playback continues where it
+  was. To start over, call `start()` once playback has finished, or load the
+  audio again.
 - Live audio with no known length: the player keeps the most recent 60 seconds
   and drops older audio. Seeking ahead of the live edge returns `Unsupported`.
 

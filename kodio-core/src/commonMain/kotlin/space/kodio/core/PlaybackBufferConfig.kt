@@ -9,8 +9,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Known-finite content up to [maxBytes] is held whole. Larger known-finite
  * content and live content use a sliding window of `min(maxBytes, maxDuration)`:
- * for known-finite content ingest waits for playback when the window is full
- * (nothing is skipped); for live content the oldest audio is dropped instead.
+ * for known-finite content ingest keeps half the window behind the play position
+ * (for rewinds) and waits for playback once it is the other half ahead (nothing
+ * is skipped); for live content the oldest audio is dropped instead.
  *
  * Out-of-range seek policy is not configurable in v1: targets outside the retained
  * window return [SeekResult.Unsupported] (known-finite ahead-of-ingest seeks are

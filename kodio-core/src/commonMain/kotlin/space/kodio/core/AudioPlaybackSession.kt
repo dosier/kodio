@@ -99,8 +99,9 @@ interface AudioPlaybackSession {
      *
      * Known-finite content larger than [PlaybackBufferConfig.maxBytes] (after
      * conversion to the playback format) is kept in a sliding window of at most
-     * `min(maxBytes, maxDuration)`. Decoding runs ahead of playback only until
-     * that window is full, then waits, so the whole flow plays from the start.
+     * `min(maxBytes, maxDuration)` around the play position: about half of it
+     * already played (so short rewinds work) and half decoded ahead. Decoding
+     * waits when it is that far ahead, so the whole flow plays from the start.
      * A seek back past the start of [bufferedRange] (audio that already left the
      * window) returns [SeekResult.Unsupported]; reload the flow to start over.
      * A seek ahead of what was decoded is accepted and playback resumes once
