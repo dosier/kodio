@@ -10,6 +10,7 @@ import space.kodio.compose.internal.calculateRmsAmplitude
 import space.kodio.core.*
 import space.kodio.core.logging.kodioLogger
 import space.kodio.core.security.AudioPermissionManager
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.sqrt
 
 private val logger = kodioLogger("RecorderState")
@@ -209,7 +210,9 @@ class RecorderState internal constructor(
                 
                 // Start collecting amplitudes
                 startAmplitudeCollection(recorder)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 logger.error(e) { "Error starting recording: ${e.message}" }
                 _error.value = AudioError.from(e)
                 _isRecording.value = false
@@ -272,7 +275,9 @@ class RecorderState internal constructor(
             
             logger.debug { "stopAsync() completed successfully" }
             rec
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             logger.error(e) { "Error processing recording: ${e.message}" }
             stateMutex.withLock {
                 _error.value = AudioError.from(e)
@@ -386,7 +391,9 @@ class RecorderState internal constructor(
     suspend fun requestPermissionAsync() {
         try {
             Kodio.microphonePermission.request()
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             _error.value = AudioError.from(e)
         }
     }
@@ -414,7 +421,9 @@ class RecorderState internal constructor(
         try {
             _permissionState.value = Kodio.microphonePermission.refresh()
             _isInitialized.value = true
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             _error.value = AudioError.from(e)
         }
         // Always observe future state changes, even if the initial refresh failed
@@ -451,7 +460,7 @@ class RecorderState internal constructor(
                     val amplitude = mapLiveWaveformAmplitude(rawAmplitude)
                     _liveAmplitudes.value = (_liveAmplitudes.value + amplitude).takeLast(MAX_LIVE_AMPLITUDES)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 // Collection cancelled or failed - ignore (expected during stop)
                 logger.debug { "Amplitude collection ended: ${e.message}" }
             }
