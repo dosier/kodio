@@ -157,6 +157,9 @@ internal object FlacDecoder {
                     conceal(blockSize.toLong())
                     lastNumber = number
                     lastBlockSize = blockSize
+                    // The header passed CRC-8 and is in sequence, so its block size is as good as a
+                    // decoded frame's; without it a gap right after concealed frames would be lost.
+                    if (!variable && nominalBlockSize == 0) nominalBlockSize = blockSize
                 }
                 pos++
                 continue

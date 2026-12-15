@@ -171,6 +171,25 @@ class FlacCodecTest {
     }
 
     @Test
+    fun gapAfterConcealedFirstFrameIsFilled() {
+        // Frame 0 is concealed (header fine, body broken) and frame 1's header is destroyed. The
+        // block size for the gap must come from frame 0's header, the only one seen so far.
+        val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(5)).pcmBytes()
+        val frames = List(5) { FlacFixtures.tinyFrame(it) }
+        frames[0][100] = (frames[0][100].toInt() xor 0x55).toByte()
+        frames[1][6] = (frames[1][6].toInt() xor 0x01).toByte()
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 5L * FlacFixtures.TINY_BLOCK))
+        val pcm = result.pcmBytes()
+
+        val block = FlacFixtures.TINY_BLOCK.toLong()
+        val bytesPerBlock = FlacFixtures.TINY_BLOCK * FlacFixtures.TINY_FRAME_BYTES
+        assertEquals(clean.size, pcm.size)
+        assertTrue(pcm.copyOfRange(0, 2 * bytesPerBlock).all { it == 0.toByte() })
+        assertContentEquals(clean.copyOfRange(2 * bytesPerBlock, clean.size), pcm.copyOfRange(2 * bytesPerBlock, pcm.size))
+        assertEquals(listOf(0L until block, block until 2 * block), result.damage.concealedRanges)
+    }
+
+    @Test
     fun falseSyncWithValidCrc8ButWrongFrameNumberAddsNoSilence() {
         // A copy of a real header (CRC-8 valid, frame number 5) followed by junk between frames 0 and 1.
         val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(2)).pcmBytes()
