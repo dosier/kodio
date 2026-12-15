@@ -2,12 +2,15 @@ package space.kodio.compose
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import space.kodio.core.AudioError
 import space.kodio.core.AudioFlow
 import space.kodio.core.AudioPlaybackSession
 import space.kodio.core.AudioQuality
@@ -18,6 +21,8 @@ import space.kodio.core.SeekResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -226,6 +231,36 @@ class PlayerStateSeekTest {
         assertEquals(0.4f, state.progress, absoluteTolerance = 0.001f)
     }
 
+    @Test
+    fun loadFailureWithAudioErrorSetsErrorInsteadOfThrowing() = runTest(UnconfinedTestDispatcher()) {
+        // AudioError extends Throwable, not Exception, so it must still land in `error`.
+        val session = ControllablePlaybackSession()
+        session.loadFailure = AudioError.DeviceError("device busy")
+        val state = playerState(session)
+
+        state.loadAsync(testRecording())
+
+        assertIs<AudioError.DeviceError>(state.error)
+        assertFalse(state.isLoading)
+        assertFalse(state.isReady)
+    }
+
+    @Test
+    fun cancelledLoadDoesNotLeaveStateLoading() = runTest(UnconfinedTestDispatcher()) {
+        val session = ControllablePlaybackSession()
+        session.loadGate = CompletableDeferred()
+        val state = playerState(session)
+
+        val load = launch { state.loadAsync(testRecording()) }
+        runCurrent()
+        assertTrue(state.isLoading)
+
+        load.cancelAndJoin()
+
+        assertFalse(state.isLoading, "a cancelled load must not keep the play button disabled")
+        assertNull(state.error, "cancellation is not an error")
+    }
+
     private fun TestScope.playerState(session: ControllablePlaybackSession): PlayerState {
         return PlayerState(
             scope = backgroundScope,
@@ -282,6 +317,9 @@ private class ControllablePlaybackSession(
     /** When set, [load] suspends until the deferred completes (seek mid-gap). */
     var loadGate: CompletableDeferred<Unit>? = null
 
+    /** When set, [load] throws this after [loadGate]. */
+    var loadFailure: Throwable? = null
+
     /** When set, [play] suspends until the deferred completes (play→pause race). */
     var playGate: CompletableDeferred<Unit>? = null
 
@@ -294,6 +332,7 @@ private class ControllablePlaybackSession(
 
     override suspend fun load(audioFlow: AudioFlow) {
         loadGate?.await()
+        loadFailure?.let { throw it }
         loadCount++
         _audioFlow.value = audioFlow
         _state.value = AudioPlaybackSession.State.Ready

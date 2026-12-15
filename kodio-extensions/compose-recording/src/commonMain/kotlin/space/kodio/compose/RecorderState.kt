@@ -276,6 +276,8 @@ class RecorderState internal constructor(
             logger.debug { "stopAsync() completed successfully" }
             rec
         } catch (e: CancellationException) {
+            // Don't leave the state stuck in processing, which would block every later start().
+            _isProcessing.value = false
             throw e
         } catch (e: Throwable) {
             logger.error(e) { "Error processing recording: ${e.message}" }

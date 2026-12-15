@@ -228,6 +228,8 @@ class PlayerState internal constructor(
 
             observePlayerState(player)
         } catch (e: CancellationException) {
+            // Don't leave the state stuck loading, which would keep the play button disabled.
+            _isLoading.value = false
             throw e
         } catch (e: Throwable) {
             logger.error(e) { "Error loading recording: ${e.message}" }
