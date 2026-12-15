@@ -1,8 +1,7 @@
 package space.kodio.core.io.files.flac
 
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -12,25 +11,13 @@ import space.kodio.core.SampleEncoding
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileReader
+import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 
 /** Cross-platform FLAC smoke tests. Bit-exact conformance runs on JVM (FlacConformanceTest). */
-@OptIn(ExperimentalEncodingApi::class)
 class FlacCodecTest {
 
-    /**
-     * 20 ms stereo 16-bit 8 kHz tone (160 samples) with TITLE/ARTIST comments, made with ffmpeg.
-     * Reference values below come from ffmpeg's own decode of the same file.
-     */
-    private fun tinyFlac(): ByteArray = Base64.decode(
-        "ZkxhQwAAACIAoACgAAEyAAEyAfQC8AAAAKBFzYGTK7gpBSnFm3sw1hpxhAAALAYAAABmZm1wZWcCAAAA" +
-            "CgAAAHRpdGxlPVRpbnkMAAAAYXJ0aXN0PUtvZGlv//hkGACflU4AABWuKMw3Fj7ePzY4FSpT5ZltvFRr" +
-            "c2pY2n7P4W9/AgCEXSPe0844aeKJJVqu+6VbT/axJY4QINcplVcu2TT/DDTRggUYSlFdUq6RZ3fDCxpw" +
-            "4oxS+23yJNdWMGlCxQo01SiK7Zdl/94LJFihAoghHbLJdsj/+MNEiBh5ZKc30zLrq+Y8YaNPFlkpVXXK" +
-            "ukVfwonAAAMPRLcENMHEfoRb8ps8/LLYN2zP9+agJK3M8C/f37ARZw81BM2yqk8aekmXfT88ca0qRL/s" +
-            "QNOeXbN/o4ccSVdMpyaOPKJsm15LHnGPtl24LGiS22zK92ChpKbpdnbTx5KLJln7BA4tBcy2is4eagmb" +
-            "ZVSeNPSTLvp+eONaVIl/2IGnPLtm/0cOOJKumU5NHHlE2bA2"
-    )
+    private fun tinyFlac(): ByteArray = FlacFixtures.tinyFlac()
 
     @Test
     fun detectsFlacByMagicAndExtension() {
@@ -105,7 +92,49 @@ class FlacCodecTest {
         for (i in 0 until 4) bytes[body + 14 + i] = (total ushr (24 - 8 * i)).toByte()
         val result = FlacDecoder.decode(bytes)
         assertEquals(total, result.header.streamInfo.totalSamples)
-        assertEquals(640, result.pcm.size)
+        assertEquals(640, result.pcmBytes().size)
+    }
+
+    @Test
+    fun blocksLargerThanStreamInfoMaximumDecode() {
+        // IETF faulty/01: STREAMINFO under-reports the block size. STREAMINFO is outside every
+        // frame CRC, so the frame stays valid and must decode exactly as before.
+        val patched = tinyFlac()
+        FlacFixtures.setBlockSizes(patched, min = 16, max = 16)
+        assertContentEquals(FlacDecoder.decode(tinyFlac()).pcmBytes(), FlacDecoder.decode(patched).pcmBytes())
+    }
+
+    @Test
+    fun falseSyncBetweenFramesIsSkippedWithoutCountingCorruption() {
+        val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(2))
+        // A frame-sync pattern and a tiny-like header with a wrong CRC-8, then junk.
+        val junk = byteArrayOf(0xFF.toByte(), 0xF8.toByte(), 0x64, 0x18, 0x01, 0x9F.toByte(), 0x00, 0x12, 0x34, 0x56)
+        val stream = FlacFixtures.stream(
+            listOf(FlacFixtures.tinyFrame(0), junk, FlacFixtures.tinyFrame(1)),
+            totalSamples = 2L * FlacFixtures.TINY_BLOCK,
+        )
+        val result = FlacDecoder.decode(stream)
+        assertContentEquals(clean.pcmBytes(), result.pcmBytes())
+        assertEquals(0, result.damage.corruptFrames)
+        assertEquals(junk.size.toLong(), result.damage.lostSyncBytes)
+    }
+
+    @Test
+    fun blockSize65536IsRejected() {
+        // The 16-bit block size field can say 65536; RFC 9639 caps it at 65535 (IETF faulty/08).
+        val tooLarge = FlacFixtures.stream(
+            listOf(FlacFixtures.constantFrame(0, blockSize = 65536, channels = 2)),
+            totalSamples = 65536,
+        )
+        assertFailsWith<AudioFileReadError.InvalidFile> { AudioFileReader.read(tooLarge) }
+
+        val largest = FlacFixtures.stream(
+            listOf(FlacFixtures.constantFrame(0, blockSize = 65535, channels = 2, value = 7)),
+            totalSamples = 65535,
+        )
+        val pcm = FlacDecoder.decode(largest).pcmBytes()
+        assertEquals(65535 * 4, pcm.size)
+        assertEquals(7, pcm[pcm.size - 2].toInt())
     }
 
     @Test

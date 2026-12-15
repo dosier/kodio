@@ -51,6 +51,14 @@ class FlacConformanceTest {
     }
 
     @Test
+    fun blockSizeAboveStreamInfoMaximumStillMatchesMd5() {
+        // IETF faulty/01 regression: STREAMINFO claims max block size 16, frames hold 192.
+        val bytes = loadResource("stereo16-blocksize192.flac")
+        FlacFixtures.setBlockSizes(bytes, min = 16, max = 16)
+        checkMd5("stereo16-blocksize192 (max block 16)", bytes)?.let(::fail)
+    }
+
+    @Test
     fun readerDecodesThroughRegistry() {
         val bytes = loadResource("stereo24.flac")
         assertEquals(AudioFileFormat.Flac, AudioFileFormat.detect(bytes))

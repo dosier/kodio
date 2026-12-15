@@ -17,12 +17,24 @@ private val logger = namedLogger("FlacDecoder")
  */
 internal object FlacDecoder {
 
+    /** Largest block size RFC 9639 allows (the frame header could encode 65536). */
+    const val MAX_BLOCK_SIZE = 65535
+
     class Result(
         val pcm: ByteArray,
         val sampleRate: Int,
         val channels: Int,
         val bitsPerSample: Int,
         val header: FlacStreamHeader,
+        val damage: FlacDamage,
+    )
+
+    /** What the decoder had to skip; internal, for logging and tests. */
+    class FlacDamage(
+        /** Frames whose header passed CRC-8 but whose body failed to decode. */
+        val corruptFrames: Int,
+        /** Bytes scanned past while looking for the next valid frame header (false syncs included). */
+        val lostSyncBytes: Long,
     )
 
     fun decode(bytes: ByteArray): Result {
@@ -40,23 +52,35 @@ internal object FlacDecoder {
         val sizeBound = maxOf(bytes.size.toLong() * 16, 1L shl 20)
         val out = PcmWriter((if (expected > 0) minOf(expected, sizeBound) else 1L shl 16).toInt())
 
-        val channelBuffers = Array(info.channels) { LongArray(info.maxBlockSize) }
+        // STREAMINFO block sizes are untrusted (IETF faulty/01 under-reports them); start there
+        // and grow per frame. The frame header can describe at most 65535 samples.
+        var channelBuffers = Array(info.channels) { LongArray(info.maxBlockSize.coerceAtLeast(16)) }
         var pos = header.firstFrameOffset
         var decodedSamples = 0L
         var framesDecoded = 0
         var framesSkipped = 0
+        var lostSyncBytes = 0L
 
         while (pos + 2 <= bytes.size) {
             if (info.totalSamples > 0 && decodedSamples >= info.totalSamples) break
-            if (!isFrameSync(bytes, pos)) {
+            val frameHeader = if (isFrameSync(bytes, pos)) parseFrameHeader(bytes, pos, info) else null
+            if (frameHeader == null) {
+                // Not a frame start (or a false sync that fails CRC-8): cheap path, no exception.
                 val next = findNextSync(bytes, pos + 1)
-                if (next < 0) break
+                if (next < 0) {
+                    lostSyncBytes += bytes.size - pos
+                    break
+                }
+                lostSyncBytes += next - pos
                 pos = next
                 continue
             }
+            if (frameHeader.blockSize > channelBuffers[0].size) {
+                channelBuffers = Array(info.channels) { LongArray(frameHeader.blockSize) }
+            }
 
             val frame = try {
-                decodeFrame(bytes, pos, info, channelBuffers)
+                decodeFrame(bytes, frameHeader, info, channelBuffers)
             } catch (e: FlacFormatException) {
                 logger.debug { "Skipping invalid FLAC frame at offset $pos: ${e.message}" }
                 framesSkipped++
@@ -80,6 +104,9 @@ internal object FlacDecoder {
         if (framesSkipped > 0) {
             logger.warn { "FLAC decode skipped $framesSkipped corrupt frame(s)" }
         }
+        if (lostSyncBytes > 0) {
+            logger.debug { "FLAC decode skipped $lostSyncBytes byte(s) outside frames" }
+        }
         logger.debug {
             "Decoded FLAC: $framesDecoded frames, $decodedSamples samples, " +
                 "${info.sampleRate}Hz ch=${info.channels} bps=${info.bitsPerSample}->$outBits"
@@ -91,6 +118,7 @@ internal object FlacDecoder {
             channels = info.channels,
             bitsPerSample = outBits,
             header = header,
+            damage = FlacDamage(corruptFrames = framesSkipped, lostSyncBytes = lostSyncBytes),
         )
     }
 
@@ -120,35 +148,73 @@ internal object FlacDecoder {
         return -1
     }
 
-    private fun decodeFrame(
-        bytes: ByteArray,
-        start: Int,
-        info: FlacStreamInfo,
-        buffers: Array<LongArray>,
-    ): DecodedFrame {
-        val reader = FlacBitReader(bytes, start)
-        reader.readUInt(15) // sync code + reserved bit
-        reader.readUInt(1) // blocking strategy: irrelevant for sequential decode
-        val blockSizeCode = reader.readInt(4)
-        val sampleRateCode = reader.readInt(4)
-        val channelCode = reader.readInt(4)
-        val sampleSizeCode = reader.readInt(3)
-        if (reader.readInt(1) != 0) throw FlacFormatException("Reserved frame header bit set")
-        skipCodedNumber(reader)
+    /** A frame header whose CRC-8 matched. */
+    private class FrameHeader(
+        val start: Int,
+        /** First byte after the header (and its CRC-8). */
+        val bodyOffset: Int,
+        val blockSize: Int,
+        val channelCode: Int,
+        val channelCount: Int,
+        val bitsPerSample: Int,
+    )
 
+    /**
+     * Parses the frame header at [start], or returns null if it is not a valid header: truncated,
+     * CRC-8 mismatch, or reserved/invalid codes. A null result is the normal outcome for a false
+     * sync inside frame data, so it must stay cheap (no exception).
+     */
+    private fun parseFrameHeader(bytes: ByteArray, start: Int, info: FlacStreamInfo): FrameHeader? {
+        // Fixed part: sync (2 bytes) + 2 bytes of codes, then the coded number, optional
+        // block size / sample rate bytes, and CRC-8. Read raw fields first and check the CRC
+        // before trusting any of them.
+        var p = start + 4
+        if (p >= bytes.size) return null
+        val b2 = bytes[start + 2].toInt() and 0xFF
+        val b3 = bytes[start + 3].toInt() and 0xFF
+        val blockSizeCode = b2 ushr 4
+        val sampleRateCode = b2 and 0x0F
+        val channelCode = b3 ushr 4
+        val sampleSizeCode = (b3 ushr 1) and 0x07
+
+        // Coded frame/sample number: UTF-8-like, 1..7 bytes.
+        val first = bytes[p].toInt() and 0xFF
+        val extraBytes = when {
+            first and 0x80 == 0 -> 0
+            first and 0xE0 == 0xC0 -> 1
+            first and 0xF0 == 0xE0 -> 2
+            first and 0xF8 == 0xF0 -> 3
+            first and 0xFC == 0xF8 -> 4
+            first and 0xFE == 0xFC -> 5
+            first == 0xFE -> 6
+            else -> return null
+        }
+        p++
+        if (p + extraBytes > bytes.size) return null
+        repeat(extraBytes) {
+            if (bytes[p].toInt() and 0xC0 != 0x80) return null
+            p++
+        }
+
+        val blockSizeBytes = when (blockSizeCode) { 6 -> 1; 7 -> 2; else -> 0 }
+        val sampleRateBytes = when (sampleRateCode) { 12 -> 1; 13, 14 -> 2; else -> 0 }
+        val crcPos = p + blockSizeBytes + sampleRateBytes
+        if (crcPos >= bytes.size) return null
+        if (crc8(bytes, start, crcPos) != (bytes[crcPos].toInt() and 0xFF)) return null
+
+        // CRC-8 matched: now map and validate the codes.
+        if (b3 and 0x01 != 0) return null // reserved bit
         val blockSize = when (blockSizeCode) {
-            0 -> throw FlacFormatException("Reserved block size code")
+            0 -> return null
             1 -> 192
             in 2..5 -> 576 shl (blockSizeCode - 2)
-            6 -> reader.readInt(8) + 1
-            7 -> reader.readInt(16) + 1
+            6 -> (bytes[p].toInt() and 0xFF) + 1
+            7 -> (((bytes[p].toInt() and 0xFF) shl 8) or (bytes[p + 1].toInt() and 0xFF)) + 1
             else -> 256 shl (blockSizeCode - 8)
         }
-        when (sampleRateCode) {
-            12 -> reader.readUInt(8)
-            13, 14 -> reader.readUInt(16)
-            15 -> throw FlacFormatException("Invalid sample rate code")
-        }
+        // A 16-bit field can say 65536, but RFC 9639 caps block size at 65535 (IETF faulty/08).
+        if (blockSize > MAX_BLOCK_SIZE) return null
+        if (sampleRateCode == 15) return null
         val bitsPerSample = when (sampleSizeCode) {
             0 -> info.bitsPerSample
             1 -> 8
@@ -157,29 +223,34 @@ internal object FlacDecoder {
             5 -> 20
             6 -> 24
             7 -> 32
-            else -> throw FlacFormatException("Reserved sample size code")
-        }
-        if (bitsPerSample != info.bitsPerSample) {
-            throw FlacFormatException("Frame bit depth $bitsPerSample differs from STREAMINFO ${info.bitsPerSample}")
+            else -> return null
         }
         val channelCount = when {
             channelCode < 8 -> channelCode + 1
             channelCode <= 10 -> 2
-            else -> throw FlacFormatException("Reserved channel assignment $channelCode")
+            else -> return null
         }
-        if (channelCount != info.channels) {
-            throw FlacFormatException("Frame has $channelCount channels, STREAMINFO says ${info.channels}")
+        return FrameHeader(start, crcPos + 1, blockSize, channelCode, channelCount, bitsPerSample)
+    }
+
+    private fun decodeFrame(
+        bytes: ByteArray,
+        header: FrameHeader,
+        info: FlacStreamInfo,
+        buffers: Array<LongArray>,
+    ): DecodedFrame {
+        val bitsPerSample = header.bitsPerSample
+        val channelCode = header.channelCode
+        val blockSize = header.blockSize
+        if (bitsPerSample != info.bitsPerSample) {
+            throw FlacFormatException("Frame bit depth $bitsPerSample differs from STREAMINFO ${info.bitsPerSample}")
         }
-        if (blockSize > info.maxBlockSize) {
-            throw FlacFormatException("Block size $blockSize exceeds STREAMINFO max ${info.maxBlockSize}")
+        if (header.channelCount != info.channels) {
+            throw FlacFormatException("Frame has ${header.channelCount} channels, STREAMINFO says ${info.channels}")
         }
 
-        val headerCrc = reader.readInt(8)
-        if (crc8(bytes, start, reader.bytePos - 1) != headerCrc) {
-            throw FlacFormatException("Frame header CRC-8 mismatch")
-        }
-
-        for (ch in 0 until channelCount) {
+        val reader = FlacBitReader(bytes, header.bodyOffset)
+        for (ch in 0 until header.channelCount) {
             val sideChannel = (channelCode == 8 && ch == 1) ||
                 (channelCode == 9 && ch == 0) ||
                 (channelCode == 10 && ch == 1)
@@ -190,30 +261,12 @@ internal object FlacDecoder {
 
         val crcEnd = reader.bytePos
         val frameCrc = reader.readInt(16)
-        if (crc16(bytes, start, crcEnd) != frameCrc) {
+        if (crc16(bytes, header.start, crcEnd) != frameCrc) {
             throw FlacFormatException("Frame CRC-16 mismatch")
         }
 
         undoChannelDecorrelation(channelCode, buffers, blockSize)
         return DecodedFrame(blockSize, buffers, reader.bytePos)
-    }
-
-    /** UTF-8-like coded frame/sample number (up to 7 bytes). Its value is not needed. */
-    private fun skipCodedNumber(reader: FlacBitReader) {
-        val first = reader.readInt(8)
-        val extraBytes = when {
-            first and 0x80 == 0 -> 0
-            first and 0xE0 == 0xC0 -> 1
-            first and 0xF0 == 0xE0 -> 2
-            first and 0xF8 == 0xF0 -> 3
-            first and 0xFC == 0xF8 -> 4
-            first and 0xFE == 0xFC -> 5
-            first == 0xFE -> 6
-            else -> throw FlacFormatException("Invalid coded frame number")
-        }
-        repeat(extraBytes) {
-            if (reader.readInt(8) and 0xC0 != 0x80) throw FlacFormatException("Invalid coded frame number")
-        }
     }
 
     private fun undoChannelDecorrelation(channelCode: Int, ch: Array<LongArray>, n: Int) {
