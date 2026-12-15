@@ -85,7 +85,7 @@ try {
 
 ## In Compose {id="compose"}
 
-`RecorderState` and `PlayerState` expose errors via the `error` property:
+`RecorderState` and `PlayerState` expose errors via the `error` property. `RecorderState` comes from the [compose-recording](Recorder-State.md#dependency) artifact:
 
 ```kotlin
 val recorderState = rememberRecorderState()

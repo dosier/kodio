@@ -187,7 +187,7 @@ rememberPlayerState(recording, device?, onPlaybackComplete?)
 AudioWaveform(amplitudes, modifier?, style?, colors?, progress?, onProgressChange?, animate?, animationSpec?)
 
 // compose-recording
-rememberRecorderState(quality?, device?, liveWaveformGain?, onRecordingComplete?)
+rememberRecorderState(quality?, device?, liveWaveformGain?, inputProcessing?, onRecordingComplete?)
 ```
 
 ## Material 3 {id="material3"}
