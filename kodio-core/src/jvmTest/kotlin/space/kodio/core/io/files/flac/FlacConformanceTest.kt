@@ -12,6 +12,7 @@ import space.kodio.core.SampleEncoding
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileReader
+import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 
 /**
@@ -125,6 +126,22 @@ class FlacConformanceTest {
     }
 
     @Test
+    fun chunkedDecodeOfMultiFrameFileIsFrameAligned() {
+        val bytes = loadResource("stereo24.flac")
+        val frameBytes = 2 * 3
+        val single = FlacDecoder.decode(bytes, chunkBytes = Int.MAX_VALUE)
+        val chunked = FlacDecoder.decode(bytes, chunkBytes = 3 * frameBytes * 192)
+        assertEquals(1, single.chunks.size)
+        assertTrue(chunked.chunks.size > 10)
+        assertTrue(chunked.chunks.all { it.size % frameBytes == 0 })
+        assertTrue(single.pcmBytes().contentEquals(chunked.pcmBytes()))
+
+        val recording = AudioFileReader.read(bytes)
+        assertEquals(single.sizeInBytes, recording.sizeInBytes)
+        assertTrue(single.pcmBytes().contentEquals(recording.toByteArray()))
+    }
+
+    @Test
     fun readerDecodesThroughRegistry() {
         val bytes = loadResource("stereo24.flac")
         assertEquals(AudioFileFormat.Flac, AudioFileFormat.detect(bytes))
@@ -172,8 +189,8 @@ class FlacConformanceTest {
             return "$name: concealed ${result.damage.concealedRanges}"
         }
         if (requireExactTotal && info.totalSamples > 0) {
-            val samples = result.pcm.size / (result.channels * result.bitsPerSample / 8)
-            if (samples.toLong() != info.totalSamples) {
+            val samples = result.sizeInBytes / (result.channels * result.bitsPerSample / 8)
+            if (samples != info.totalSamples) {
                 return "$name: decoded $samples samples, STREAMINFO says ${info.totalSamples}"
             }
         }
@@ -186,17 +203,18 @@ class FlacConformanceTest {
      * The decoder widens odd depths (8, 12, 20 bits) into 16/24/32-bit containers, so undo that.
      */
     private fun toSourceFormat(result: FlacDecoder.Result): ByteArray {
+        val pcm = result.pcmBytes()
         val sourceBits = result.header.streamInfo.bitsPerSample
         val inBytes = result.bitsPerSample / 8
         val outBytes = (sourceBits + 7) / 8
         val shift = result.bitsPerSample - sourceBits
-        if (inBytes == outBytes && shift == 0) return result.pcm
+        if (inBytes == outBytes && shift == 0) return pcm
 
-        val count = result.pcm.size / inBytes
+        val count = pcm.size / inBytes
         val out = ByteArray(count * outBytes)
         for (i in 0 until count) {
             var v = 0L
-            for (b in 0 until inBytes) v = v or ((result.pcm[i * inBytes + b].toLong() and 0xFF) shl (8 * b))
+            for (b in 0 until inBytes) v = v or ((pcm[i * inBytes + b].toLong() and 0xFF) shl (8 * b))
             v = (v shl (64 - 8 * inBytes)) shr (64 - 8 * inBytes) // sign-extend
             v = v shr shift
             for (b in 0 until outBytes) out[i * outBytes + b] = (v shr (8 * b)).toByte()

@@ -123,5 +123,13 @@ internal object FlacFixtures {
     }
 
     /** Concatenation of chunked decoder output. */
-    fun FlacDecoder.Result.pcmBytes(): ByteArray = pcm
+    fun FlacDecoder.Result.pcmBytes(): ByteArray {
+        val out = ByteArray(sizeInBytes.toInt())
+        var p = 0
+        for (chunk in chunks) {
+            chunk.copyInto(out, p)
+            p += chunk.size
+        }
+        return out
+    }
 }

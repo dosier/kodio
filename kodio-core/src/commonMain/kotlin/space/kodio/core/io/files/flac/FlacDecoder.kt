@@ -32,8 +32,16 @@ internal object FlacDecoder {
     )
     private const val MAX_CONCEALED_GAP = MAX_CONCEALED_FRAMES * MAX_BLOCK_SIZE
 
+    /** Target size of one output chunk; see [ChunkedPcmWriter]. */
+    const val DEFAULT_CHUNK_BYTES = 1 shl 20
+
+    /**
+     * Decoded audio as interleaved PCM split into [chunks] of whole sample frames (about
+     * [DEFAULT_CHUNK_BYTES] each), so no single array has to hold the whole file.
+     */
     class Result(
-        val pcm: ByteArray,
+        val chunks: List<ByteArray>,
+        val sizeInBytes: Long,
         val sampleRate: Int,
         val channels: Int,
         val bitsPerSample: Int,
@@ -68,7 +76,7 @@ internal object FlacDecoder {
      * @throws FlacFormatChangeException if a frame's sample rate, channel count or bit depth differs
      *   from STREAMINFO (a mid-stream change, or STREAMINFO disagreeing with the frames).
      */
-    fun decode(bytes: ByteArray): Result {
+    fun decode(bytes: ByteArray, chunkBytes: Int = DEFAULT_CHUNK_BYTES): Result {
         val header = parseFlacStreamHeader(bytes)
         val info = header.streamInfo
         val outBits = outputBitsFor(info.bitsPerSample)
@@ -76,12 +84,7 @@ internal object FlacDecoder {
         val shift = outBits - info.bitsPerSample
         val frameBytes = info.channels * outBytes
 
-        val expected = if (info.totalSamples > 0) info.totalSamples * frameBytes else 0L
-        // Don't trust STREAMINFO for the allocation: a tiny corrupt file could claim gigabytes.
-        // Start from a bound based on the compressed size and grow as frames decode; PcmWriter
-        // fails cleanly if the real output outgrows a ByteArray.
-        val sizeBound = maxOf(bytes.size.toLong() * 16, 1L shl 20)
-        val out = PcmWriter((if (expected > 0) minOf(expected, sizeBound) else 1L shl 16).toInt())
+        val out = ChunkedPcmWriter(frameBytes, chunkBytes, expectedBytes = info.totalSamples * frameBytes)
 
         // STREAMINFO block sizes are untrusted (IETF faulty/01 under-reports them); start there
         // and grow per frame. The frame header can describe at most 65535 samples.
@@ -102,7 +105,7 @@ internal object FlacDecoder {
 
         fun conceal(samples: Long) {
             concealed += decodedSamples until decodedSamples + samples
-            out.writeSilence(samples, frameBytes)
+            out.writeSilence(samples)
             decodedSamples += samples
         }
 
@@ -217,7 +220,8 @@ internal object FlacDecoder {
         }
 
         return Result(
-            pcm = out.toByteArray(),
+            chunks = out.finish(),
+            sizeInBytes = out.sizeInBytes,
             sampleRate = info.sampleRate,
             channels = info.channels,
             bitsPerSample = outBits,
@@ -518,42 +522,94 @@ internal object FlacDecoder {
 
     // --- Output ------------------------------------------------------------------
 
-    private class PcmWriter(initialCapacity: Int) {
-        private var data = ByteArray(maxOf(initialCapacity, 16))
-        private var size = 0
+    /**
+     * Collects interleaved little-endian PCM into chunks of whole sample frames.
+     *
+     * Each chunk holds `chunkBytes` rounded down to a multiple of [frameBytes]; a FLAC block that
+     * does not fit continues in the next chunk. Only the last chunk is trimmed. [expectedBytes]
+     * (from STREAMINFO, untrusted) only caps the size of a chunk near the expected end, so an
+     * exact STREAMINFO avoids that trim and a wrong one costs at most an extra chunk.
+     */
+    internal class ChunkedPcmWriter(
+        private val frameBytes: Int,
+        chunkBytes: Int,
+        private val expectedBytes: Long = 0L,
+    ) {
+        private val chunkCapacity = maxOf(chunkBytes / frameBytes, 1) * frameBytes
+        private val chunks = ArrayList<ByteArray>()
+        private var current = EMPTY
+        private var used = 0
+
+        var sizeInBytes = 0L
+            private set
+
+        /** Returns how many whole sample frames fit in the current chunk, starting a new one if it is full. */
+        private fun framesAvailable(): Int {
+            if (used == current.size) {
+                seal()
+                val remainingExpected = expectedBytes - sizeInBytes
+                val capacity = if (remainingExpected in frameBytes until chunkCapacity) {
+                    (remainingExpected / frameBytes * frameBytes).toInt()
+                } else {
+                    chunkCapacity
+                }
+                current = ByteArray(capacity)
+                used = 0
+            }
+            return (current.size - used) / frameBytes
+        }
+
+        private fun seal() {
+            if (used == 0) return
+            chunks += if (used == current.size) current else current.copyOf(used)
+        }
 
         fun writeInterleaved(channels: Array<LongArray>, blockSize: Int, channelCount: Int, bytesPerSample: Int, shift: Int) {
-            ensureCapacity(size.toLong() + blockSize.toLong() * channelCount * bytesPerSample)
-            var p = size
-            for (i in 0 until blockSize) {
-                for (ch in 0 until channelCount) {
-                    val v = channels[ch][i] shl shift
-                    data[p] = v.toByte()
-                    data[p + 1] = (v shr 8).toByte()
-                    if (bytesPerSample > 2) data[p + 2] = (v shr 16).toByte()
-                    if (bytesPerSample > 3) data[p + 3] = (v shr 24).toByte()
-                    p += bytesPerSample
+            var i = 0
+            while (i < blockSize) {
+                val n = minOf(blockSize - i, framesAvailable())
+                val data = current
+                var p = used
+                val end = i + n
+                while (i < end) {
+                    for (ch in 0 until channelCount) {
+                        val v = channels[ch][i] shl shift
+                        data[p] = v.toByte()
+                        data[p + 1] = (v shr 8).toByte()
+                        if (bytesPerSample > 2) data[p + 2] = (v shr 16).toByte()
+                        if (bytesPerSample > 3) data[p + 3] = (v shr 24).toByte()
+                        p += bytesPerSample
+                    }
+                    i++
                 }
+                sizeInBytes += p - used
+                used = p
             }
-            size = p
         }
 
-        private fun ensureCapacity(required: Long) {
-            if (required <= data.size) return
-            if (required > Int.MAX_VALUE - 8) throw FlacFormatException("Decoded FLAC audio too large for memory")
-            var newSize = data.size.toLong() * 2
-            while (newSize < required) newSize *= 2
-            data = data.copyOf(minOf(newSize, (Int.MAX_VALUE - 8).toLong()).toInt())
+        fun writeSilence(samples: Long) {
+            var remaining = samples
+            while (remaining > 0) {
+                val n = minOf(remaining, framesAvailable().toLong()).toInt()
+                // Chunks are fresh arrays, but stay explicit: silence is zero.
+                current.fill(0, used, used + n * frameBytes)
+                used += n * frameBytes
+                sizeInBytes += n.toLong() * frameBytes
+                remaining -= n
+            }
         }
 
-        fun writeSilence(samples: Long, frameBytes: Int) {
-            val required = size.toLong() + samples * frameBytes
-            ensureCapacity(required)
-            data.fill(0, size, required.toInt())
-            size = required.toInt()
+        /** Seals the last chunk and returns all of them. */
+        fun finish(): List<ByteArray> {
+            seal()
+            current = EMPTY
+            used = 0
+            return chunks
         }
 
-        fun toByteArray(): ByteArray = if (size == data.size) data else data.copyOf(size)
+        private companion object {
+            val EMPTY = ByteArray(0)
+        }
     }
 }
 

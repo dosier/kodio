@@ -50,9 +50,9 @@ internal fun decodeFlacBytes(bytes: ByteArray): AudioSource {
         ),
     )
     logger.info {
-        "Decoded FLAC: ${decoded.pcm.size} PCM bytes, ${format.sampleRate}Hz ${format.channels}"
+        "Decoded FLAC: ${decoded.sizeInBytes} PCM bytes, ${format.sampleRate}Hz ${format.channels}"
     }
-    return AudioSource.of(format, Buffer().apply { write(decoded.pcm) })
+    return AudioSource.of(format, Buffer().apply { decoded.chunks.forEach { write(it) } })
 }
 
 internal fun readFlacMetadataBytes(bytes: ByteArray): AudioFileMetadata {

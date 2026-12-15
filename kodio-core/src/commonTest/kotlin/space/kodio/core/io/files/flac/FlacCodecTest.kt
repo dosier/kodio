@@ -271,6 +271,32 @@ class FlacCodecTest {
     }
 
     @Test
+    fun chunkedOutputConcatenatesToSingleChunkDecode() {
+        val bytes = FlacFixtures.multiFrameTiny(5)
+        val whole = FlacDecoder.decode(bytes, chunkBytes = Int.MAX_VALUE)
+        assertEquals(1, whole.chunks.size)
+        // 150 sample frames per chunk: FLAC blocks of 160 straddle chunk boundaries.
+        for (chunkBytes in listOf(600, 601, 640, 4)) {
+            val chunked = FlacDecoder.decode(bytes, chunkBytes = chunkBytes)
+            assertContentEquals(whole.pcmBytes(), chunked.pcmBytes(), "chunkBytes=$chunkBytes")
+            assertEquals(whole.sizeInBytes, chunked.sizeInBytes)
+            assertTrue(chunked.chunks.size > 1)
+            assertTrue(chunked.chunks.all { it.isNotEmpty() && it.size % FlacFixtures.TINY_FRAME_BYTES == 0 })
+        }
+    }
+
+    @Test
+    fun concealedSilenceSpansChunks() {
+        val frames = List(4) { FlacFixtures.tinyFrame(it) }
+        frames[2][100] = (frames[2][100].toInt() xor 0x55).toByte()
+        val bytes = FlacFixtures.stream(frames, totalSamples = 4L * FlacFixtures.TINY_BLOCK)
+        val whole = FlacDecoder.decode(bytes, chunkBytes = Int.MAX_VALUE).pcmBytes()
+        val chunked = FlacDecoder.decode(bytes, chunkBytes = 3 * 4 * 50)
+        assertContentEquals(whole, chunked.pcmBytes())
+        assertTrue(chunked.chunks.all { it.size % FlacFixtures.TINY_FRAME_BYTES == 0 })
+    }
+
+    @Test
     fun encodeIsUnsupported() {
         assertTrue(!FlacCodec.canEncode)
     }
