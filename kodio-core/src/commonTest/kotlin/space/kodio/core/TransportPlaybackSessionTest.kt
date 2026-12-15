@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.withTimeout
 import space.kodio.core.transport.AudioSink
 import space.kodio.core.transport.FakeAudioSink
@@ -21,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -351,6 +354,213 @@ class TransportPlaybackSessionTest {
         }
         session.release()
     }
+
+    // --- Known-finite content over PlaybackBufferConfig.maxBytes (ring + backpressure) ---
+
+    private val ringBytes = format.bytesForDuration(1.seconds) // 32 000
+    private val overCapConfig = PlaybackBufferConfig(maxBytes = ringBytes, maxDuration = 1.seconds)
+
+    /** 10 s of PCM whose bytes encode their own offset, so gaps and corruption show. */
+    private val longPcm = ByteArray(16_000 * 10 * format.bytesPerFrame) { (it % 251).toByte() }
+
+    private fun longFlow(
+        failAfterBytes: Int? = null,
+        completion: CompletableDeferred<Throwable?>? = null,
+    ): AudioFlow {
+        val chunk = 3_000 // not a divisor of the ring capacity
+        val source = flow {
+            var offset = 0
+            while (offset < longPcm.size) {
+                if (failAfterBytes != null && offset >= failAfterBytes) {
+                    throw IllegalStateException("decode failed at $offset")
+                }
+                val end = minOf(offset + chunk, longPcm.size)
+                emit(longPcm.copyOfRange(offset, end))
+                offset = end
+            }
+        }.onCompletion { completion?.complete(it) }
+        return AudioFlow(format, source, knownByteCount = longPcm.size.toLong())
+    }
+
+    /** Writes of one seek epoch must be contiguous from [from] and match the source. */
+    private fun assertPlayedContiguous(
+        writes: List<FakeAudioSink.WriteEvent>,
+        from: Long,
+        until: Long = longPcm.size.toLong(),
+    ) {
+        assertTrue(writes.isNotEmpty(), "nothing played")
+        assertEquals(from, writes.first().mediaByteOffset, "first sink write offset")
+        var next = from
+        for (w in writes) {
+            assertEquals(next, w.mediaByteOffset, "gap/overlap at $next")
+            val want = longPcm.copyOfRange(w.mediaByteOffset.toInt(), w.mediaByteOffset.toInt() + w.bytes.size)
+            assertTrue(want.contentEquals(w.bytes), "corrupt audio at ${w.mediaByteOffset}")
+            next += w.bytes.size
+        }
+        assertEquals(until, next, "bytes delivered to the sink")
+    }
+
+    /**
+     * With [FakeTransportSession.holdFeed] set: waits until the feed loop is parked
+     * (cursor frozen) and ingest filled the ring ahead of it and is waiting for space.
+     */
+    private suspend fun FakeTransportSession.awaitIngestWaitingForSpace() {
+        withTimeout(5_000) {
+            feedHeld.first { it }
+            while (true) {
+                val t = currentTransport()
+                if (t != null && t.buffer.writePosition >= t.readCursor + ringBytes) break
+                delay(5)
+            }
+        }
+        val t = assertNotNull(currentTransport())
+        val parkedAt = t.buffer.writePosition
+        delay(50)
+        assertEquals(parkedAt, t.buffer.writePosition, "ingest must wait while the ring is full")
+        assertEquals(t.readCursor + ringBytes, parkedAt, "ingest never runs past cursor + capacity")
+    }
+
+    /** Regression: used to play only the last ring's worth and report Finished. */
+    @Test
+    fun finiteOverCap_playsEveryByteFromStart() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        session.load(longFlow())
+        session.play()
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+
+        assertPlayedContiguous(session.sink.writes, from = 0L)
+        session.release()
+    }
+
+    @Test
+    fun finiteOverCap_seekInsideRingWhileIngestWaits_thenBehindRingUnsupported() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        session.holdFeed.value = true
+        session.load(longFlow())
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        // Ring holds [0, cursor + 1 s) with cursor at ~160 ms: 500 ms is inside it.
+        assertEquals(SeekResult.Applied, session.seekTo(500.milliseconds))
+        val epoch = assertNotNull(session.currentTransport()).seekEpoch
+        session.holdFeed.value = false
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        assertPlayedContiguous(session.sink.writesAtEpoch(epoch), from = format.bytesForDuration(500.milliseconds))
+
+        // After the end the ring holds only the last second: the start is gone.
+        assertEquals(SeekResult.Unsupported, session.seekTo(0.milliseconds))
+        assertEquals(SeekResult.Unsupported, session.seekTo(5.seconds))
+        assertIs<AudioPlaybackSession.State.Finished>(session.state.value)
+        assertEquals(SeekResult.Applied, session.seekTo(9_500.milliseconds))
+        session.release()
+    }
+
+    @Test
+    fun finiteOverCap_seekAheadOfIngest_playsFromTarget() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        session.holdFeed.value = true
+        session.load(longFlow())
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        assertEquals(SeekResult.Applied, session.seekTo(8.seconds)) // far past the ring
+        val epoch = assertNotNull(session.currentTransport()).seekEpoch
+        session.holdFeed.value = false
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        assertPlayedContiguous(session.sink.writesAtEpoch(epoch), from = format.bytesForDuration(8.seconds))
+        session.release()
+    }
+
+    @Test
+    fun finiteOverCap_playAgainAfterFinished_restartsFromZero() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        session.load(longFlow())
+        session.play()
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        val writesBefore = session.sink.writes.size
+
+        session.play()
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        assertPlayedContiguous(session.sink.writes.drop(writesBefore), from = 0L)
+        session.release()
+    }
+
+    @Test
+    fun finiteOverCap_pauseWhileIngestWaits_resumePlaysEverything() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        session.holdFeed.value = true
+        session.load(longFlow())
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        session.pause()
+        session.holdFeed.value = false
+        delay(100)
+        assertIs<AudioPlaybackSession.State.Paused>(session.state.value)
+        val t = assertNotNull(session.currentTransport())
+        assertEquals(t.readCursor + ringBytes, t.buffer.writePosition, "paused: ingest still waits")
+
+        session.resume()
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        assertPlayedContiguous(session.sink.writes, from = 0L)
+        session.release()
+    }
+
+    @Test
+    fun finiteOverCap_stopWhileIngestWaits_cancelsProducer() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val completion = CompletableDeferred<Throwable?>()
+        session.holdFeed.value = true
+        session.load(longFlow(completion = completion))
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        session.stop()
+        val cause = withTimeout(2_000) { completion.await() }
+        assertIs<kotlin.coroutines.cancellation.CancellationException>(cause)
+        assertIs<AudioPlaybackSession.State.Idle>(session.state.value)
+
+        // The session is still usable.
+        session.holdFeed.value = false
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 4 }
+        session.load(AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+        session.play()
+        withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        session.release()
+    }
+
+    @Test
+    fun finiteOverCap_releaseWhileIngestWaits_cancelsProducer() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val completion = CompletableDeferred<Throwable?>()
+        session.holdFeed.value = true
+        session.load(longFlow(completion = completion))
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        session.release()
+        val cause = withTimeout(2_000) { completion.await() }
+        assertIs<kotlin.coroutines.cancellation.CancellationException>(cause)
+        assertTrue(session.scopeJob.isCancelled)
+    }
+
+    @Test
+    fun finiteOverCap_producerError_surfacesAsErrorAfterPlayingDecodedAudio() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val failAt = ringBytes.toInt() * 3 // well past one ring
+        session.load(longFlow(failAfterBytes = failAt))
+        session.play()
+
+        val terminal = withTimeout(10_000) {
+            session.state.first { it is AudioPlaybackSession.State.Error || it is AudioPlaybackSession.State.Finished }
+        }
+        val error = assertIs<AudioPlaybackSession.State.Error>(terminal)
+        assertTrue(error.error.message!!.startsWith("decode failed"))
+        // Chunks are 3000 bytes: the failure happens at the first chunk boundary >= failAt.
+        val delivered = ((failAt + 2_999) / 3_000) * 3_000L
+        assertPlayedContiguous(session.sink.writes, from = 0L, until = delivered)
+        session.release()
+    }
 }
 
 private class FakeTransportSession(
@@ -364,6 +574,19 @@ private class FakeTransportSession(
     val scopeJob: Job get() = scope.coroutineContext[Job]!!
 
     val writeCount = AtomicInt(0)
+
+    /** While `true`, the feed loop parks after each device write (simulates a slow device). */
+    val holdFeed = MutableStateFlow(false)
+
+    /** `true` while the feed loop is parked by [holdFeed]. */
+    val feedHeld = MutableStateFlow(false)
+
+    override suspend fun paceAfterTransportWrite(bytesWritten: Int, format: AudioFormat) {
+        if (!holdFeed.value) return
+        feedHeld.value = true
+        holdFeed.first { !it }
+        feedHeld.value = false
+    }
 
     /** Simulated frames still held by the device (see deviceQueuedFrames). */
     val queuedFrames = kotlin.concurrent.atomics.AtomicLong(0L)

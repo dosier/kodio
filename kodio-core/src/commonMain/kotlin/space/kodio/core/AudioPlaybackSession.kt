@@ -95,7 +95,16 @@ interface AudioPlaybackSession {
      * Does not stop ingest. Flushes/restarts device feed as needed.
      * [SeekResult.Applied]: target inside [bufferedRange], or ahead of ingest on
      * known-finite content (plays once data arrives). [SeekResult.Unsupported]
-     * otherwise.
+     * otherwise; the position does not change.
+     *
+     * Known-finite content larger than [PlaybackBufferConfig.maxBytes] (after
+     * conversion to the playback format) is kept in a sliding window of at most
+     * `min(maxBytes, maxDuration)`. Decoding runs ahead of playback only until
+     * that window is full, then waits, so the whole flow plays from the start.
+     * A seek back past the start of [bufferedRange] (audio that already left the
+     * window) returns [SeekResult.Unsupported]; reload the flow to start over.
+     * A seek ahead of what was decoded is accepted and playback resumes once
+     * decoding reaches the target.
      */
     fun seekTo(position: Duration): SeekResult = SeekResult.Unsupported
 
