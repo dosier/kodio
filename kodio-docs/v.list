@@ -11,8 +11,8 @@
     <var name="maven-group" value="space.kodio"/>
     <var name="core-artifact" value="core"/>
     <var name="compose-artifact" value="compose"/>
-    <var name="compose-material3-artifact" value="compose-material3"/>
     <var name="compose-recording-artifact" value="compose-recording"/>
+    <var name="compose-material3-artifact" value="compose-material3"/>
     <var name="compose-material3-recording-artifact" value="compose-material3-recording"/>
     <var name="transcription-artifact" value="transcription"/>
     <var name="ktor-artifact" value="ktor"/>

@@ -35,8 +35,8 @@ kodio = "%kodio-version%"
 kodio-core = { module = "space.kodio:core", version.ref = "kodio" }
 kodio-recording = { module = "space.kodio:recording", version.ref = "kodio" }
 kodio-compose = { module = "space.kodio.extensions:compose", version.ref = "kodio" }
-kodio-compose-material3 = { module = "space.kodio.extensions:compose-material3", version.ref = "kodio" }
 kodio-compose-recording = { module = "space.kodio.extensions:compose-recording", version.ref = "kodio" }
+kodio-compose-material3 = { module = "space.kodio.extensions:compose-material3", version.ref = "kodio" }
 kodio-compose-material3-recording = { module = "space.kodio.extensions:compose-material3-recording", version.ref = "kodio" }
 kodio-transcription = { module = "space.kodio.extensions:transcription", version.ref = "kodio" }
 kodio-ktor = { module = "space.kodio.extensions:ktor", version.ref = "kodio" }

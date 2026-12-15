@@ -91,8 +91,8 @@ gh run view <run-id> --log-failed   # if a job fails
       - `space.kodio:core:X.Y.Z`
       - `space.kodio:recording:X.Y.Z`
       - `space.kodio.extensions:compose:X.Y.Z`
-      - `space.kodio.extensions:compose-material3:X.Y.Z`
       - `space.kodio.extensions:compose-recording:X.Y.Z`
+      - `space.kodio.extensions:compose-material3:X.Y.Z`
       - `space.kodio.extensions:compose-material3-recording:X.Y.Z`
       - `space.kodio.extensions:transcription:X.Y.Z`
       - `space.kodio.extensions:ktor:X.Y.Z`
