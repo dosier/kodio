@@ -20,6 +20,8 @@ internal object FlacDecoder {
     /** Largest block size RFC 9639 allows (the frame header could encode 65536). */
     const val MAX_BLOCK_SIZE = 65535
 
+    private const val MAX_LPC_ORDER = 32
+
     /**
      * Largest gap in the frame numbering that is filled with silence (frames whose headers were
      * damaged), in frames and in samples. A larger jump is taken as a renumbered stream.
@@ -92,6 +94,7 @@ internal object FlacDecoder {
         // STREAMINFO block sizes are untrusted (IETF faulty/01 under-reports them); start there
         // and grow per frame. The frame header can describe at most 65535 samples.
         var channelBuffers = Array(info.channels) { LongArray(info.maxBlockSize.coerceAtLeast(16)) }
+        val lpcCoefficients = LongArray(MAX_LPC_ORDER)
         var pos = header.firstFrameOffset
         var decodedSamples = 0L // output samples per channel, concealed ones included
         var framesDecoded = 0
@@ -143,7 +146,7 @@ internal object FlacDecoder {
                 frameHeader.bitsPerSample == info.bitsPerSample
 
             val frame = try {
-                decodeFrame(bytes, frameHeader, channelBuffers)
+                decodeFrame(bytes, frameHeader, channelBuffers, lpcCoefficients)
             } catch (e: FlacFormatException) {
                 if (number != expectedNumber || !sameFormat) {
                     // The header passed CRC-8 by chance (a false sync inside frame data), or the
@@ -387,6 +390,7 @@ internal object FlacDecoder {
         bytes: ByteArray,
         header: FrameHeader,
         buffers: Array<LongArray>,
+        lpcCoefficients: LongArray,
     ): DecodedFrame {
         val bitsPerSample = header.bitsPerSample
         val channelCode = header.channelCode
@@ -398,7 +402,7 @@ internal object FlacDecoder {
                 (channelCode == 9 && ch == 0) ||
                 (channelCode == 10 && ch == 1)
             val depth = bitsPerSample + if (sideChannel) 1 else 0
-            decodeSubframe(reader, buffers[ch], blockSize, depth)
+            decodeSubframe(reader, buffers[ch], blockSize, depth, lpcCoefficients)
         }
         reader.alignToByte()
 
@@ -436,7 +440,7 @@ internal object FlacDecoder {
 
     // --- Subframes ---------------------------------------------------------------
 
-    private fun decodeSubframe(reader: FlacBitReader, out: LongArray, blockSize: Int, depth: Int) {
+    private fun decodeSubframe(reader: FlacBitReader, out: LongArray, blockSize: Int, depth: Int, coefs: LongArray) {
         if (reader.readInt(1) != 0) throw FlacFormatException("Subframe padding bit set")
         val type = reader.readInt(6)
         var wasted = 0
@@ -453,7 +457,7 @@ internal object FlacDecoder {
             }
             type == 1 -> for (i in 0 until blockSize) out[i] = reader.readSigned(bits)
             type in 8..12 -> decodeFixed(reader, out, blockSize, bits, order = type - 8)
-            type >= 32 -> decodeLpc(reader, out, blockSize, bits, order = type - 31)
+            type >= 32 -> decodeLpc(reader, out, blockSize, bits, order = type - 31, coefs)
             else -> throw FlacFormatException("Reserved subframe type $type")
         }
 
@@ -477,14 +481,15 @@ internal object FlacDecoder {
         }
     }
 
-    private fun decodeLpc(reader: FlacBitReader, out: LongArray, blockSize: Int, bits: Int, order: Int) {
+    /** [coefs] is scratch space for up to 32 coefficients, reused across subframes. */
+    private fun decodeLpc(reader: FlacBitReader, out: LongArray, blockSize: Int, bits: Int, order: Int, coefs: LongArray) {
         if (order > blockSize) throw FlacFormatException("Predictor order $order exceeds block size $blockSize")
         for (i in 0 until order) out[i] = reader.readSigned(bits)
         val precision = reader.readInt(4) + 1
         if (precision == 16) throw FlacFormatException("Invalid LPC coefficient precision")
         val shift = reader.readSigned(5).toInt()
         if (shift < 0) throw FlacFormatException("Negative LPC shift is not supported")
-        val coefs = LongArray(order) { reader.readSigned(precision) }
+        for (j in 0 until order) coefs[j] = reader.readSigned(precision)
 
         decodeResidual(reader, out, blockSize, order)
         for (i in order until blockSize) {
@@ -624,24 +629,48 @@ private val CRC8_TABLE = IntArray(256) { i ->
     crc
 }
 
-private val CRC16_TABLE = IntArray(256) { i ->
-    var crc = i shl 8
-    repeat(8) { crc = if (crc and 0x8000 != 0) ((crc shl 1) xor 0x8005) and 0xFFFF else (crc shl 1) and 0xFFFF }
-    crc
+/**
+ * Slice-by-4 tables for CRC-16 (poly 0x8005, MSB first), stored back to back: entry
+ * `k * 256 + b` is the CRC of byte `b` followed by `k` zero bytes. Slice 0 is the classic table.
+ */
+private val CRC16_TABLES: IntArray = IntArray(4 * 256).also { t ->
+    for (i in 0 until 256) {
+        var crc = i shl 8
+        repeat(8) { crc = if (crc and 0x8000 != 0) ((crc shl 1) xor 0x8005) and 0xFFFF else (crc shl 1) and 0xFFFF }
+        t[i] = crc
+    }
+    for (k in 1 until 4) {
+        for (i in 0 until 256) {
+            val prev = t[(k - 1) * 256 + i]
+            t[k * 256 + i] = ((prev shl 8) and 0xFFFF) xor t[prev ushr 8]
+        }
+    }
 }
 
 /** CRC-8 (poly 0x07) over `bytes[from until to]`. */
 internal fun crc8(bytes: ByteArray, from: Int, to: Int): Int {
+    val table = CRC8_TABLE
     var crc = 0
-    for (i in from until to) crc = CRC8_TABLE[crc xor (bytes[i].toInt() and 0xFF)]
+    for (i in from until to) crc = table[crc xor (bytes[i].toInt() and 0xFF)]
     return crc
 }
 
-/** CRC-16 (poly 0x8005) over `bytes[from until to]`. */
+/** CRC-16 (poly 0x8005) over `bytes[from until to]`, four bytes per step. */
 internal fun crc16(bytes: ByteArray, from: Int, to: Int): Int {
+    val t = CRC16_TABLES
     var crc = 0
-    for (i in from until to) {
-        crc = ((crc shl 8) and 0xFFFF) xor CRC16_TABLE[(crc ushr 8) xor (bytes[i].toInt() and 0xFF)]
+    var i = from
+    // The 16-bit register only overlaps the first two of each four bytes.
+    while (i + 4 <= to) {
+        val x0 = ((crc ushr 8) xor bytes[i].toInt()) and 0xFF
+        val x1 = (crc xor bytes[i + 1].toInt()) and 0xFF
+        crc = t[3 * 256 + x0] xor t[2 * 256 + x1] xor
+            t[256 + (bytes[i + 2].toInt() and 0xFF)] xor t[bytes[i + 3].toInt() and 0xFF]
+        i += 4
+    }
+    while (i < to) {
+        crc = ((crc shl 8) and 0xFFFF) xor t[(crc ushr 8) xor (bytes[i].toInt() and 0xFF)]
+        i++
     }
     return crc
 }
