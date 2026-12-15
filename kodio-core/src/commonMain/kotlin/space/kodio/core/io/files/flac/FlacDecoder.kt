@@ -24,7 +24,8 @@ internal object FlacDecoder {
 
     /**
      * Largest gap in the frame numbering that is filled with silence (frames whose headers were
-     * damaged), in frames and in samples. A larger jump is taken as a renumbered stream.
+     * damaged), in frames. In samples the gap may be at most this many of the largest block seen
+     * so far. A larger jump is taken as a renumbered stream.
      */
     private const val MAX_CONCEALED_FRAMES = 64L
 
@@ -117,6 +118,7 @@ internal object FlacDecoder {
         var lastNumber = -1L // coded number of the last accepted or concealed frame; -1 = none yet
         var lastBlockSize = 0
         var nominalBlockSize = 0 // block size of a fixed-blocksize stream
+        var largestBlockSize = 0 // largest block size of an accepted or concealed frame
         var fixedSizesConsistent = true // false for streams such as old Flake files that vary it anyway
 
         var concealedSamples = 0L
@@ -177,6 +179,7 @@ internal object FlacDecoder {
                     conceal(blockSize.toLong())
                     lastNumber = number
                     lastBlockSize = blockSize
+                    largestBlockSize = maxOf(largestBlockSize, blockSize)
                     // The header passed CRC-8 and is in sequence, so its block size is as good as a
                     // decoded frame's; without it a gap right after concealed frames would be lost.
                     if (!variable && nominalBlockSize == 0) nominalBlockSize = blockSize
@@ -198,7 +201,10 @@ internal object FlacDecoder {
                     fixedSizesConsistent && missing <= MAX_CONCEALED_FRAMES -> missing * nominalBlockSize
                     else -> 0L
                 }
-                if (gap in 1..MAX_CONCEALED_GAP) {
+                // Bounded by real block sizes: a variable-blocksize stream counts samples, so a
+                // corrupt or crafted number could otherwise claim millions of lost samples.
+                val maxGap = MAX_CONCEALED_FRAMES * maxOf(largestBlockSize, blockSize)
+                if (gap in 1..maxGap) {
                     // Frames whose headers were destroyed: keep timing with silence.
                     conceal(gap)
                 } else {
@@ -214,6 +220,7 @@ internal object FlacDecoder {
             }
             lastNumber = number
             lastBlockSize = blockSize
+            largestBlockSize = maxOf(largestBlockSize, blockSize)
 
             out.writeInterleaved(frame.channels, blockSize, info.channels, outBytes, shift)
             decodedSamples += blockSize

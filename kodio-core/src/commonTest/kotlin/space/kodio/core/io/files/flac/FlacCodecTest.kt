@@ -254,6 +254,32 @@ class FlacCodecTest {
         assertFailsWith<AudioFileReadError.InvalidFile> { AudioFileReader.read(bytes) }
     }
 
+    @Test
+    fun variableBlockSizeGapIsBoundedByRealBlockSizes() {
+        // Variable-blocksize 16-sample frames whose sample numbers each jump by 16 + 64 * 65535.
+        // Such a jump is far more than 64 frames of the stream's real block size: treat it as a
+        // renumbering, not as millions of lost samples.
+        val step = 16 + 64 * 65535
+        val frames = List(50) { FlacFixtures.constantFrame(it * step, blockSize = 16, channels = 2, value = 5, variable = true) }
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 50L * 16))
+        assertEquals(50L * 16 * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertTrue(result.damage.concealedRanges.isEmpty())
+    }
+
+    @Test
+    fun variableBlockSizeGapIsConcealed() {
+        // A destroyed header in a variable-blocksize stream: the next sample number shows the gap.
+        val sizes = listOf(16, 32, 16, 48)
+        val starts = sizes.runningFold(0) { acc, n -> acc + n }
+        val frames = sizes.indices.map {
+            FlacFixtures.constantFrame(starts[it], blockSize = sizes[it], channels = 2, value = 5, variable = true)
+        }
+        val damaged = frames.toMutableList().also { it.removeAt(1) }
+        val result = FlacDecoder.decode(FlacFixtures.stream(damaged, totalSamples = 112))
+        assertEquals(112L * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertEquals(listOf(16L until 48L), result.damage.concealedRanges)
+    }
+
     private fun assertUnsupported(bytes: ByteArray, vararg fragments: String) {
         val error = assertFailsWith<AudioFileReadError.UnsupportedFormat> { AudioFileReader.read(bytes) }
         for (f in fragments) assertTrue(error.message!!.contains(f), error.message)
