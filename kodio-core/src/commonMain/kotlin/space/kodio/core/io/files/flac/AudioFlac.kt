@@ -32,6 +32,8 @@ internal fun decodeFlacBytes(bytes: ByteArray): AudioSource {
         FlacDecoder.decode(bytes)
     } catch (e: FlacFormatException) {
         throw AudioFileReadError.InvalidFile("Failed to decode FLAC: ${e.message}", e)
+    } catch (e: FlacFormatChangeException) {
+        throw AudioFileReadError.UnsupportedFormat("Unsupported FLAC stream: ${e.message}", e)
     }
     val format = AudioFormat(
         sampleRate = decoded.sampleRate,

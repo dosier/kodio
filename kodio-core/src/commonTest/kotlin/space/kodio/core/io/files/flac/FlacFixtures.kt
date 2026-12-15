@@ -89,26 +89,34 @@ internal object FlacFixtures {
     }
 
     /**
-     * A frame of [channels] independent CONSTANT 16-bit subframes holding [value].
+     * A frame of [channels] independent CONSTANT subframes holding [value] at [bits] (8, 16 or 24).
      * Uses block size code 7 (16-bit size field); [sampleRateCode] goes into the header as is.
      */
-    fun constantFrame(number: Int, blockSize: Int, channels: Int, sampleRateCode: Int = 0, value: Int = 0): ByteArray {
+    fun constantFrame(
+        number: Int,
+        blockSize: Int,
+        channels: Int,
+        sampleRateCode: Int = 0,
+        value: Int = 0,
+        bits: Int = 16,
+    ): ByteArray {
         require(number in 0..127 && channels in 1..8 && blockSize in 1..65536)
+        val sampleSizeCode = when (bits) { 8 -> 1; 16 -> 4; 24 -> 6; else -> error("bits $bits") }
         val header = byteArrayOf(
             0xFF.toByte(), 0xF8.toByte(),
             ((7 shl 4) or sampleRateCode).toByte(),
-            (((channels - 1) shl 4) or (4 shl 1)).toByte(), // independent channels, 16-bit
+            (((channels - 1) shl 4) or (sampleSizeCode shl 1)).toByte(), // independent channels
             number.toByte(),
             ((blockSize - 1) ushr 8).toByte(), (blockSize - 1).toByte(),
             0, // CRC-8
         )
-        val frame = ByteArray(header.size + channels * 3 + 2)
+        val valueBytes = bits / 8
+        val frame = ByteArray(header.size + channels * (1 + valueBytes) + 2)
         header.copyInto(frame)
         var p = header.size
         repeat(channels) {
             frame[p++] = 0 // padding bit, type CONSTANT, no wasted bits
-            frame[p++] = (value ushr 8).toByte()
-            frame[p++] = value.toByte()
+            for (b in valueBytes - 1 downTo 0) frame[p++] = (value ushr (8 * b)).toByte()
         }
         fixCrcs(frame, headerLength = header.size - 1)
         return frame

@@ -10,6 +10,7 @@ import space.kodio.core.Channels
 import space.kodio.core.IntBitDepth
 import space.kodio.core.SampleEncoding
 import space.kodio.core.io.files.AudioFileFormat
+import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileReader
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 
@@ -18,7 +19,9 @@ import space.kodio.core.io.files.metadata.AudioEncodingInfo
  *
  * Bundled fixtures come from `resources/flac-vectors/generate.sh` (ffmpeg). To also run the
  * official IETF test suite (https://github.com/ietf-wg-cellar/flac-test-files, CC0), point
- * the `KODIO_FLAC_TEST_FILES` environment variable at its `subset` directory.
+ * the `KODIO_FLAC_TEST_FILES` environment variable at its `subset` directory; the sibling
+ * `faulty` and `uncommon` directories then run too, against [faultyExpectations] and
+ * [uncommonExpectations].
  */
 class FlacConformanceTest {
 
@@ -48,6 +51,69 @@ class FlacConformanceTest {
         val failures = files.mapNotNull { checkMd5(it.name, it.readBytes()) }
         println("FLAC test suite: ${files.size - failures.size}/${files.size} passed")
         if (failures.isNotEmpty()) fail(failures.joinToString("\n"))
+    }
+
+    private enum class Expect { Md5, UnsupportedFormat, InvalidFile }
+
+    /** IETF `faulty/` (see its README.txt), by file number. */
+    private val faultyExpectations = mapOf(
+        "01" to Expect.Md5, // max block size too small: decoded anyway
+        "02" to Expect.Md5, // max frame size too small: not used
+        "03" to Expect.UnsupportedFormat, // STREAMINFO bit depth disagrees with every frame
+        "04" to Expect.UnsupportedFormat, // STREAMINFO says 5 channels
+        "05" to Expect.Md5, // total samples too small: every frame still decoded
+        "06" to Expect.InvalidFile, // no STREAMINFO
+        "07" to Expect.InvalidFile, // STREAMINFO not first
+        "08" to Expect.InvalidFile, // block size 65536
+        "09" to Expect.InvalidFile, // block size 1 (STREAMINFO minimum below 16)
+        "10" to Expect.Md5, // broken Vorbis comment: tags dropped, audio fine
+        "11" to Expect.InvalidFile, // wrong metadata block length
+    )
+
+    /** IETF `uncommon/` (see its README.txt), by file number. */
+    private val uncommonExpectations = mapOf(
+        "01" to Expect.UnsupportedFormat, // sample rate changes mid-stream
+        "02" to Expect.UnsupportedFormat, // channel count changes mid-stream
+        "03" to Expect.UnsupportedFormat, // starts with 4 channels
+        "04" to Expect.UnsupportedFormat, // bit depth changes mid-stream
+        "05" to Expect.Md5, // 32 bits per sample
+        "06" to Expect.Md5, // 768 kHz
+        "07" to Expect.Md5, // 15 bits per sample
+        "08" to Expect.Md5, // block size 65535
+        "09" to Expect.Md5, // Rice partition order 15
+        "10" to Expect.UnsupportedFormat, // headerless stream (no fLaC marker): not detected
+        "11" to Expect.UnsupportedFormat, // headerless stream after junk: not detected
+    )
+
+    @Test
+    fun officialFaultyAndUncommonFilesMatchExpectations() {
+        val subset = System.getenv("KODIO_FLAC_TEST_FILES")?.let(::File) ?: return
+        val failures = mutableListOf<String>()
+        for ((folder, expectations) in listOf("faulty" to faultyExpectations, "uncommon" to uncommonExpectations)) {
+            val dir = File(subset.parentFile, folder)
+            val files = dir.listFiles { f -> f.extension == "flac" }?.sortedBy { it.name }.orEmpty()
+            assertTrue(files.isNotEmpty(), "No .flac files in $dir")
+            var passed = 0
+            for (file in files) {
+                val name = "$folder/${file.name}"
+                val failure = when (expectations[file.name.take(2)]) {
+                    null -> "$name: no expectation"
+                    Expect.Md5 -> checkMd5(name, file.readBytes(), requireExactTotal = false)
+                    Expect.UnsupportedFormat -> checkRejected<AudioFileReadError.UnsupportedFormat>(name, file.readBytes())
+                    Expect.InvalidFile -> checkRejected<AudioFileReadError.InvalidFile>(name, file.readBytes())
+                }
+                if (failure == null) passed++ else failures += failure
+            }
+            println("FLAC test suite $folder: $passed/${files.size} as expected")
+        }
+        if (failures.isNotEmpty()) fail(failures.joinToString("\n"))
+    }
+
+    private inline fun <reified E : AudioFileReadError> checkRejected(name: String, bytes: ByteArray): String? = try {
+        AudioFileReader.read(bytes)
+        "$name: decoded, expected ${E::class.simpleName}"
+    } catch (e: AudioFileReadError) {
+        if (e is E) null else "$name: ${e::class.simpleName} (${e.message}), expected ${E::class.simpleName}"
     }
 
     @Test
@@ -94,7 +160,7 @@ class FlacConformanceTest {
     }
 
     /** Returns a failure description, or null if the decoded audio matches the stored MD5. */
-    private fun checkMd5(name: String, bytes: ByteArray): String? {
+    private fun checkMd5(name: String, bytes: ByteArray, requireExactTotal: Boolean = true): String? {
         val result = try {
             FlacDecoder.decode(bytes)
         } catch (e: Exception) {
@@ -102,7 +168,10 @@ class FlacConformanceTest {
         }
         val info = result.header.streamInfo
         val expected = info.md5 ?: return "$name: no MD5 in STREAMINFO"
-        if (info.totalSamples > 0) {
+        if (result.damage.concealedRanges.isNotEmpty()) {
+            return "$name: concealed ${result.damage.concealedRanges}"
+        }
+        if (requireExactTotal && info.totalSamples > 0) {
             val samples = result.pcm.size / (result.channels * result.bitsPerSample / 8)
             if (samples.toLong() != info.totalSamples) {
                 return "$name: decoded $samples samples, STREAMINFO says ${info.totalSamples}"

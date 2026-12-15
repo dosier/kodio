@@ -204,6 +204,72 @@ class FlacCodecTest {
         assertTrue(error.message!!.contains("damaged"), error.message)
     }
 
+    private fun assertUnsupported(bytes: ByteArray, vararg fragments: String) {
+        val error = assertFailsWith<AudioFileReadError.UnsupportedFormat> { AudioFileReader.read(bytes) }
+        for (f in fragments) assertTrue(error.message!!.contains(f), error.message)
+    }
+
+    @Test
+    fun midStreamSampleRateChangeIsUnsupported() {
+        val second = FlacFixtures.tinyFrame(1)
+        second[2] = ((second[2].toInt() and 0xF0) or 5).toByte() // sample rate code 4 (8 kHz) -> 5 (16 kHz)
+        FlacFixtures.fixCrcs(second, headerLength = 6)
+        val stream = FlacFixtures.stream(listOf(FlacFixtures.tinyFrame(0), second), totalSamples = 320)
+        assertUnsupported(stream, "sample rate", "8000 Hz -> 16000 Hz", "sample 160")
+    }
+
+    @Test
+    fun frameSampleRateDisagreeingWithStreamInfoIsUnsupported() {
+        val frame = FlacFixtures.tinyFrame(0)
+        frame[2] = ((frame[2].toInt() and 0xF0) or 10).toByte() // 48 kHz; STREAMINFO says 8 kHz
+        FlacFixtures.fixCrcs(frame, headerLength = 6)
+        assertUnsupported(FlacFixtures.stream(listOf(frame), totalSamples = 160), "sample rate", "STREAMINFO")
+    }
+
+    @Test
+    fun explicitFrameSampleRatesAreMapped() {
+        // Code 12 (kHz in one byte) and 13 (Hz in two bytes) both say 8 kHz here: no format change.
+        fun frameWithRate(number: Int, code: Int, extra: ByteArray): ByteArray {
+            val base = FlacFixtures.constantFrame(number, blockSize = 16, channels = 2, sampleRateCode = code, value = 3)
+            val frame = base.copyOfRange(0, 7) + extra + base.copyOfRange(7, base.size)
+            FlacFixtures.fixCrcs(frame, headerLength = 7 + extra.size)
+            return frame
+        }
+        val stream = FlacFixtures.stream(
+            listOf(
+                frameWithRate(0, 12, byteArrayOf(8)),
+                frameWithRate(1, 13, byteArrayOf(0x1F, 0x40)),
+                frameWithRate(2, 14, byteArrayOf(0x03, 0x20)),
+            ),
+            totalSamples = 48,
+        )
+        assertEquals(48L * 4, FlacDecoder.decode(stream).pcmBytes().size.toLong())
+
+        val other = FlacFixtures.stream(
+            listOf(frameWithRate(0, 12, byteArrayOf(8)), frameWithRate(1, 12, byteArrayOf(44))),
+            totalSamples = 32,
+        )
+        assertUnsupported(other, "8000 Hz -> 44000 Hz")
+    }
+
+    @Test
+    fun midStreamChannelChangeIsUnsupported() {
+        val stream = FlacFixtures.stream(
+            listOf(FlacFixtures.tinyFrame(0), FlacFixtures.constantFrame(1, blockSize = 160, channels = 1)),
+            totalSamples = 320,
+        )
+        assertUnsupported(stream, "channel count", "2 -> 1")
+    }
+
+    @Test
+    fun midStreamBitDepthChangeIsUnsupported() {
+        val stream = FlacFixtures.stream(
+            listOf(FlacFixtures.tinyFrame(0), FlacFixtures.constantFrame(1, blockSize = 160, channels = 2, bits = 8)),
+            totalSamples = 320,
+        )
+        assertUnsupported(stream, "bit depth", "16 bits -> 8 bits")
+    }
+
     @Test
     fun encodeIsUnsupported() {
         assertTrue(!FlacCodec.canEncode)

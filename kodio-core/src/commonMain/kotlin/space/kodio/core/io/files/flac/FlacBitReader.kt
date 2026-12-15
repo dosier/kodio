@@ -90,3 +90,9 @@ internal class FlacBitReader(
 }
 
 internal class FlacFormatException(message: String) : Exception(message)
+
+/**
+ * The stream changes sample rate, channel count or bit depth between frames (or its frames
+ * disagree with STREAMINFO). Valid FLAC, but not representable as one AudioRecording.
+ */
+internal class FlacFormatChangeException(message: String) : Exception(message)

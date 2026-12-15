@@ -25,6 +25,11 @@ internal object FlacDecoder {
      * damaged), in frames and in samples. A larger jump is taken as a renumbered stream.
      */
     private const val MAX_CONCEALED_FRAMES = 64L
+
+    /** Frame header sample rate codes 1..11 (RFC 9639 §9.1.2); index 0 is unused. */
+    private val FRAME_SAMPLE_RATES = intArrayOf(
+        0, 88_200, 176_400, 192_000, 8_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000,
+    )
     private const val MAX_CONCEALED_GAP = MAX_CONCEALED_FRAMES * MAX_BLOCK_SIZE
 
     class Result(
@@ -60,6 +65,8 @@ internal object FlacDecoder {
      * trusted: every frame is decoded and a mismatch is only logged.
      *
      * @throws FlacFormatException if no frame decodes, or more than half of the output is concealed.
+     * @throws FlacFormatChangeException if a frame's sample rate, channel count or bit depth differs
+     *   from STREAMINFO (a mid-stream change, or STREAMINFO disagreeing with the frames).
      */
     fun decode(bytes: ByteArray): Result {
         val header = parseFlacStreamHeader(bytes)
@@ -112,8 +119,9 @@ internal object FlacDecoder {
                 pos = next
                 continue
             }
-            if (frameHeader.blockSize > channelBuffers[0].size) {
-                channelBuffers = Array(info.channels) { LongArray(frameHeader.blockSize) }
+            if (frameHeader.blockSize > channelBuffers[0].size || frameHeader.channelCount > channelBuffers.size) {
+                val size = maxOf(frameHeader.blockSize, channelBuffers[0].size)
+                channelBuffers = Array(maxOf(frameHeader.channelCount, info.channels)) { LongArray(size) }
             }
             val blockSize = frameHeader.blockSize
             val number = frameHeader.number
@@ -124,10 +132,14 @@ internal object FlacDecoder {
                 else -> lastNumber + 1
             }
 
+            val sameFormat = frameHeader.sampleRate == info.sampleRate &&
+                frameHeader.channelCount == info.channels &&
+                frameHeader.bitsPerSample == info.bitsPerSample
+
             val frame = try {
-                decodeFrame(bytes, frameHeader, info, channelBuffers)
+                decodeFrame(bytes, frameHeader, channelBuffers)
             } catch (e: FlacFormatException) {
-                if (number != expectedNumber) {
+                if (number != expectedNumber || !sameFormat) {
                     // The header passed CRC-8 by chance (a false sync inside frame data), or the
                     // frame is out of place. Either way it says nothing reliable: skip it.
                     lostSyncBytes++
@@ -141,6 +153,11 @@ internal object FlacDecoder {
                 continue
             }
 
+            if (!sameFormat) {
+                // A complete frame (CRC-16 matched) in another format. One AudioRecording has one
+                // AudioFormat, so this cannot be represented; fail instead of playing it wrong.
+                throw FlacFormatChangeException(describeFormatChange(frameHeader, info, decodedSamples, framesDecoded == 0))
+            }
             if (number != expectedNumber) {
                 val missing = number - expectedNumber
                 val gap = when {
@@ -209,6 +226,24 @@ internal object FlacDecoder {
         )
     }
 
+    private fun describeFormatChange(
+        frame: FrameHeader,
+        info: FlacStreamInfo,
+        atSample: Long,
+        firstFrame: Boolean,
+    ): String {
+        val (what, from, to) = when {
+            frame.sampleRate != info.sampleRate -> Triple("sample rate", "${info.sampleRate} Hz", "${frame.sampleRate} Hz")
+            frame.channelCount != info.channels -> Triple("channel count", "${info.channels}", "${frame.channelCount}")
+            else -> Triple("bit depth", "${info.bitsPerSample} bits", "${frame.bitsPerSample} bits")
+        }
+        return if (firstFrame) {
+            "FLAC frames use $what $to but STREAMINFO says $from"
+        } else {
+            "FLAC $what changes mid-stream ($from -> $to at sample $atSample)"
+        }
+    }
+
     fun outputBitsFor(sourceBits: Int): Int = when {
         sourceBits <= 16 -> 16
         sourceBits <= 24 -> 24
@@ -247,6 +282,7 @@ internal object FlacDecoder {
         val channelCode: Int,
         val channelCount: Int,
         val bitsPerSample: Int,
+        val sampleRate: Int,
     )
 
     /**
@@ -308,7 +344,17 @@ internal object FlacDecoder {
         }
         // A 16-bit field can say 65536, but RFC 9639 caps block size at 65535 (IETF faulty/08).
         if (blockSize > MAX_BLOCK_SIZE) return null
-        if (sampleRateCode == 15) return null
+        val sampleRate = when (sampleRateCode) {
+            0 -> info.sampleRate
+            in 1..11 -> FRAME_SAMPLE_RATES[sampleRateCode]
+            12 -> (bytes[p + blockSizeBytes].toInt() and 0xFF) * 1000
+            13, 14 -> {
+                val value = ((bytes[p + blockSizeBytes].toInt() and 0xFF) shl 8) or
+                    (bytes[p + blockSizeBytes + 1].toInt() and 0xFF)
+                if (sampleRateCode == 13) value else value * 10
+            }
+            else -> return null
+        }
         val bitsPerSample = when (sampleSizeCode) {
             0 -> info.bitsPerSample
             1 -> 8
@@ -325,24 +371,19 @@ internal object FlacDecoder {
             else -> return null
         }
         val variableBlockSize = (bytes[start + 1].toInt() and 0x01) != 0
-        return FrameHeader(start, crcPos + 1, blockSize, variableBlockSize, number, channelCode, channelCount, bitsPerSample)
+        return FrameHeader(
+            start, crcPos + 1, blockSize, variableBlockSize, number, channelCode, channelCount, bitsPerSample, sampleRate,
+        )
     }
 
     private fun decodeFrame(
         bytes: ByteArray,
         header: FrameHeader,
-        info: FlacStreamInfo,
         buffers: Array<LongArray>,
     ): DecodedFrame {
         val bitsPerSample = header.bitsPerSample
         val channelCode = header.channelCode
         val blockSize = header.blockSize
-        if (bitsPerSample != info.bitsPerSample) {
-            throw FlacFormatException("Frame bit depth $bitsPerSample differs from STREAMINFO ${info.bitsPerSample}")
-        }
-        if (header.channelCount != info.channels) {
-            throw FlacFormatException("Frame has ${header.channelCount} channels, STREAMINFO says ${info.channels}")
-        }
 
         val reader = FlacBitReader(bytes, header.bodyOffset)
         for (ch in 0 until header.channelCount) {
