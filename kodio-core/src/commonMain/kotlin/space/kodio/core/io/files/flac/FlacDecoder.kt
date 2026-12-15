@@ -76,8 +76,11 @@ internal object FlacDecoder {
      * @throws FlacFormatChangeException if a frame's sample rate, channel count or bit depth differs
      *   from STREAMINFO (a mid-stream change, or STREAMINFO disagreeing with the frames).
      */
-    fun decode(bytes: ByteArray, chunkBytes: Int = DEFAULT_CHUNK_BYTES): Result {
-        val header = parseFlacStreamHeader(bytes)
+    fun decode(
+        bytes: ByteArray,
+        header: FlacStreamHeader = parseFlacStreamHeader(bytes),
+        chunkBytes: Int = DEFAULT_CHUNK_BYTES,
+    ): Result {
         val info = header.streamInfo
         val outBits = outputBitsFor(info.bitsPerSample)
         val outBytes = outBits / 8

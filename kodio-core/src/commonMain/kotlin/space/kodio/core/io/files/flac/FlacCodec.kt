@@ -6,6 +6,7 @@ import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileCodec
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileWriteError
+import space.kodio.core.io.files.DecodedPcm
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 
 /**
@@ -25,6 +26,8 @@ internal object FlacCodec : AudioFileCodec {
     override fun readMetadata(source: Source): AudioFileMetadata = readFlacMetadata(source)
 
     override fun decode(source: Source): AudioSource = readFlac(source)
+
+    override fun decodeBytes(bytes: ByteArray): DecodedPcm = decodeFlacToPcm(bytes)
 
     override fun encode(from: AudioSource, to: Sink) {
         throw AudioFileWriteError.UnsupportedFormat("FLAC encoding is not supported")

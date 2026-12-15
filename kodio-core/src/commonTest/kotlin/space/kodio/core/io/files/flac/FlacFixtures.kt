@@ -41,14 +41,28 @@ internal object FlacFixtures {
         return bytes.copyOf(parseFlacStreamHeader(bytes).firstFrameOffset)
     }
 
-    /** The frame of [tinyFlac], renumbered to [number] (0..127) with CRCs fixed. */
+    /** The frame of [tinyFlac], renumbered to [number] with CRCs fixed. */
     fun tinyFrame(number: Int = 0): ByteArray {
         val bytes = tinyFlac()
-        val frame = bytes.copyOfRange(parseFlacStreamHeader(bytes).firstFrameOffset, bytes.size)
-        require(number in 0..127)
-        frame[4] = number.toByte()
-        fixCrcs(frame, headerLength = 6)
+        val original = bytes.copyOfRange(parseFlacStreamHeader(bytes).firstFrameOffset, bytes.size)
+        // Original header: 4 fixed bytes, 1-byte number 0, 1 block size byte, CRC-8.
+        val coded = codedNumber(number)
+        val frame = original.copyOfRange(0, 4) + coded + original.copyOfRange(5, original.size)
+        fixCrcs(frame, headerLength = 5 + coded.size)
         return frame
+    }
+
+    /** FLAC's UTF-8-like coded frame number. */
+    fun codedNumber(n: Int): ByteArray {
+        require(n >= 0)
+        if (n < 0x80) return byteArrayOf(n.toByte())
+        var extra = 1
+        while (n ushr (6 * extra) >= (1 shl (6 - extra))) extra++
+        val out = ByteArray(extra + 1)
+        for (i in extra downTo 1) out[i] = (0x80 or ((n ushr (6 * (extra - i))) and 0x3F)).toByte()
+        val prefix = (0xFF shl (7 - extra)) and 0xFF
+        out[0] = (prefix or (n ushr (6 * extra))).toByte()
+        return out
     }
 
     /** [tinyHeader] followed by [frames], with STREAMINFO total samples set and the MD5 cleared. */
@@ -117,6 +131,26 @@ internal object FlacFixtures {
         repeat(channels) {
             frame[p++] = 0 // padding bit, type CONSTANT, no wasted bits
             for (b in valueBytes - 1 downTo 0) frame[p++] = (value ushr (8 * b)).toByte()
+        }
+        fixCrcs(frame, headerLength = header.size - 1)
+        return frame
+    }
+
+    /** A stereo 16-bit frame of two VERBATIM subframes holding `sample(channel, index)`. */
+    fun verbatimFrame(number: Int, blockSize: Int, sample: (Int, Int) -> Int): ByteArray {
+        val coded = codedNumber(number)
+        val header = byteArrayOf(0xFF.toByte(), 0xF8.toByte(), 0x70, 0x18) + coded +
+            byteArrayOf(((blockSize - 1) ushr 8).toByte(), (blockSize - 1).toByte(), 0)
+        val frame = ByteArray(header.size + 2 * (1 + 2 * blockSize) + 2)
+        header.copyInto(frame)
+        var p = header.size
+        for (ch in 0 until 2) {
+            frame[p++] = 0x02 // padding bit, type VERBATIM, no wasted bits
+            for (i in 0 until blockSize) {
+                val v = sample(ch, i)
+                frame[p++] = (v ushr 8).toByte()
+                frame[p++] = v.toByte()
+            }
         }
         fixCrcs(frame, headerLength = header.size - 1)
         return frame

@@ -14,6 +14,7 @@ import space.kodio.core.SampleLayout
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
+import space.kodio.core.io.files.DecodedPcm
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.metadata.vorbisCommentsToTags
@@ -21,15 +22,20 @@ import space.kodio.core.util.namedLogger
 
 private val logger = namedLogger("AudioFlac")
 
-internal fun readFlac(source: Source): AudioSource = decodeFlacBytes(source.readByteArray())
+internal fun readFlac(source: Source): AudioSource {
+    val pcm = decodeFlacToPcm(source.readByteArray())
+    return AudioSource.of(pcm.format, Buffer().apply { pcm.chunks.forEach { write(it) } })
+}
 
 internal fun readFlacMetadata(source: Source): AudioFileMetadata = readFlacMetadataBytes(source.readByteArray())
 
-internal fun decodeFlacBytes(bytes: ByteArray): AudioSource {
+/** Decodes a whole FLAC file; the PCM chunks come straight from [FlacDecoder], uncopied. */
+internal fun decodeFlacToPcm(bytes: ByteArray): DecodedPcm {
     val decoded = try {
+        val header = parseFlacStreamHeader(bytes)
         // Reject >2 channels before spending time decoding: Kodio's Channels is mono/stereo only.
-        channelsFor(parseFlacStreamHeader(bytes).streamInfo.channels)
-        FlacDecoder.decode(bytes)
+        channelsFor(header.streamInfo.channels)
+        FlacDecoder.decode(bytes, header)
     } catch (e: FlacFormatException) {
         throw AudioFileReadError.InvalidFile("Failed to decode FLAC: ${e.message}", e)
     } catch (e: FlacFormatChangeException) {
@@ -52,7 +58,7 @@ internal fun decodeFlacBytes(bytes: ByteArray): AudioSource {
     logger.info {
         "Decoded FLAC: ${decoded.sizeInBytes} PCM bytes, ${format.sampleRate}Hz ${format.channels}"
     }
-    return AudioSource.of(format, Buffer().apply { decoded.chunks.forEach { write(it) } })
+    return DecodedPcm(format, decoded.chunks)
 }
 
 internal fun readFlacMetadataBytes(bytes: ByteArray): AudioFileMetadata {

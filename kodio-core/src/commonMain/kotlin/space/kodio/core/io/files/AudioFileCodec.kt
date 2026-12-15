@@ -1,7 +1,10 @@
 package space.kodio.core.io.files
 
+import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlinx.io.Sink
+import kotlinx.io.readByteArray
+import space.kodio.core.AudioFormat
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.aiff.AiffCodec
 import space.kodio.core.io.files.au.AuCodec
@@ -25,8 +28,20 @@ internal interface AudioFileCodec {
     val hasExactMagic: Boolean get() = true
     fun readMetadata(source: Source): AudioFileMetadata
     fun decode(source: Source): AudioSource
+
+    /**
+     * Decodes a whole in-memory file to PCM. The default goes through [decode]; codecs that
+     * decode from a [ByteArray] anyway override it to skip the [Source] round trips.
+     */
+    fun decodeBytes(bytes: ByteArray): DecodedPcm {
+        val decoded = decode(Buffer().apply { write(bytes) })
+        return DecodedPcm(decoded.format, listOf(decoded.source.readByteArray()))
+    }
     fun encode(from: AudioSource, to: Sink)
 }
+
+/** Decoded PCM in [format], split into [chunks] that the receiver takes ownership of. */
+internal class DecodedPcm(val format: AudioFormat, val chunks: List<ByteArray>)
 
 internal object AudioFileCodecs {
     val all: List<AudioFileCodec> = listOf(WavCodec, AiffCodec, AuCodec, Mp3Codec, FlacCodec)
