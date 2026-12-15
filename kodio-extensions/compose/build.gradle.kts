@@ -63,7 +63,8 @@ kotlin {
                 // Project Libraries
                 // Playback and waveform only: no kodio-recording, so a playback-only
                 // app links no microphone API. RecorderState lives in compose-recording.
-                implementation(projects.kodio.kodioCore)
+                // api: PlayerState and waveformPeaks expose AudioRecording and AudioError.
+                api(projects.kodio.kodioCore)
                 // Compose Libraries
                 implementation(libs.compose.ui)
                 implementation(libs.compose.foundation)
@@ -131,3 +132,15 @@ val appleNativeTestTaskNames = setOf(
     "iosSimulatorArm64Test",
 )
 tasks.matching { it.name in appleNativeTestTaskNames }.configureEach { enabled = false }
+
+// compose-recording calls compose's @InternalKodioApi calculateRmsAmplitude, so it
+// only works against the compose it was built with. compose-recording already
+// requires that compose; this constraint makes compose pull compose-recording up
+// to its own version too, so whichever of the two a consumer bumps, Gradle
+// resolves both to one version. A playback-only app without compose-recording
+// is unaffected: a constraint adds nothing to the graph on its own.
+dependencies {
+    constraints {
+        add("commonMainApi", "space.kodio.extensions:compose-recording:${property("kodio.version")}")
+    }
+}

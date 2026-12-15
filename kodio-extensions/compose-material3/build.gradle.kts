@@ -62,7 +62,8 @@ kotlin {
                 // Playback and error UI only: no kodio-recording, so a playback-only
                 // app links no microphone API. RecordAudioButton and
                 // AudioPermissionButton live in compose-material3-recording.
-                implementation(projects.kodio.kodioCore)
+                // api: ErrorDialog exposes AudioError.
+                api(projects.kodio.kodioCore)
                 implementation(libs.compose.material3)
                 implementation(libs.material.icons)
             }
