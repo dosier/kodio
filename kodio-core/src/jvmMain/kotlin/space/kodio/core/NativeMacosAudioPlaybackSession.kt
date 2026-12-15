@@ -153,8 +153,23 @@ internal class NativeMacosAudioPlaybackSession(
             return
         }
 
-        // Retained native transport buffer: do not re-begin / re-ingest a drained cold flow.
+        // Play again after Finished, but the native ring no longer holds the start
+        // (content over the buffer cap). The native stream is channel-backed and
+        // single-use: replaying it would re-collect a closed channel and play
+        // nothing. Begin a new native stream and re-feed it from the source flow.
         if (streamPrepared && ingestComplete) {
+            pollTransportClocks()
+            if (needsFreshNativeStream(_state.value, _bufferedRange.value)) {
+                logger.debug { "play after Finished: ring dropped the start; re-begin native stream" }
+                streamPrepared = false
+                ingestComplete = false
+            }
+        }
+
+        // Retained native transport buffer: do not re-begin / re-ingest a drained cold flow.
+        // Ingest still running (play() while paused on long content whose native
+        // ingest waits for playback) is the same stream: continue, do not re-feed it.
+        if (streamPrepared && (ingestComplete || ingestJob?.isActive == true)) {
             replayFromRetainedBuffer(epoch)
             return
         }
@@ -325,6 +340,11 @@ internal class NativeMacosAudioPlaybackSession(
         // After Finished (+ seek → Paused) no completion watcher is running:
         // restart from the retained native buffer so Finished is reported again.
         if (completionJob?.isActive != true && streamPrepared && ingestComplete) {
+            if (needsFreshNativeStream(_state.value, _bufferedRange.value)) {
+                // Same as play() after Finished on long content: needs a new stream.
+                completionScope.launch { play() }
+                return
+            }
             replayFromRetainedBuffer(beginPlay())
             return
         }
@@ -475,6 +495,21 @@ internal class NativeMacosAudioPlaybackSession(
 
     private fun isCurrentPlay(epoch: Int): Boolean =
         intent.value == PlayIntent(epoch, wantPlaying = true)
+
+    internal companion object {
+        /**
+         * `true` when "play again" after [AudioPlaybackSession.State.Finished] cannot
+         * reuse the retained native buffer because it no longer starts at 0 (the
+         * native ring kept only the tail of content over the buffer cap).
+         */
+        fun needsFreshNativeStream(
+            state: AudioPlaybackSession.State,
+            bufferedRange: BufferedRange,
+        ): Boolean =
+            state is AudioPlaybackSession.State.Finished &&
+                !bufferedRange.isEmpty &&
+                bufferedRange.start > Duration.ZERO
+    }
 
     private fun ensurePausedIfStillDesired() {
         if (intent.value.wantPlaying) return
