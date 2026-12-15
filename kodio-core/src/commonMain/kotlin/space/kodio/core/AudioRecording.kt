@@ -3,14 +3,14 @@ package space.kodio.core
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
-import kotlinx.io.Buffer
 import kotlinx.io.files.Path
-import kotlinx.io.readByteArray
 import space.kodio.core.io.convertAudio
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.writeToFile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+
+private const val MAX_ARRAY_SIZE = Int.MAX_VALUE - 8
 
 /**
  * Represents a recorded audio clip with its format metadata.
@@ -132,10 +132,17 @@ class AudioRecording private constructor(
     fun toByteArray(): ByteArray {
         if (chunks.isEmpty()) return ByteArray(0)
         if (chunks.size == 1) return chunks[0].copyOf()
-        
-        val buffer = Buffer()
-        chunks.forEach { buffer.write(it) }
-        return buffer.readByteArray()
+
+        check(sizeInBytes <= MAX_ARRAY_SIZE) {
+            "Recording of $sizeInBytes bytes is too large for one ByteArray; use asFlow() instead"
+        }
+        val out = ByteArray(sizeInBytes.toInt())
+        var offset = 0
+        for (chunk in chunks) {
+            chunk.copyInto(out, offset)
+            offset += chunk.size
+        }
+        return out
     }
 
     /**

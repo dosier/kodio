@@ -106,6 +106,7 @@ sealed class AudioFileFormat(val extension: String) {
     data object Aiff
     data object Au
     data object Mp3  // decode only
+    data object Flac // decode only
     companion object {
         val entries: List<AudioFileFormat>
         fun detect(bytes: ByteArray): AudioFileFormat?
@@ -141,6 +142,7 @@ sealed interface AudioEncodingInfo {
         val bitrate: Int?
         val vbr: Boolean
         data class Mp3(...) : Compressed
+        data class Flac(...) : Compressed
     }
 }
 

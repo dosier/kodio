@@ -94,14 +94,14 @@ private fun snapSampleRate(rate: Int): Int =
     sampleRateOptions.minBy { abs(it - rate) }
 
 private val encodableFileFormats: List<AudioFileFormat> =
-    AudioFileFormat.entries.filter { it !is AudioFileFormat.Mp3 }
+    AudioFileFormat.entries.filter { it !is AudioFileFormat.Mp3 && it !is AudioFileFormat.Flac }
 
 private fun encodingChoiceToSampleEncoding(
     choice: EncodingChoice,
     container: AudioFileFormat,
 ): SampleEncoding {
     val endianness = when (container) {
-        is AudioFileFormat.Wav, is AudioFileFormat.Mp3 -> Endianness.Little
+        is AudioFileFormat.Wav, is AudioFileFormat.Mp3, is AudioFileFormat.Flac -> Endianness.Little
         is AudioFileFormat.Aiff, is AudioFileFormat.Au -> Endianness.Big
     }
     return when (choice) {
@@ -171,7 +171,7 @@ fun ConversionShowcase() {
         targetChannels = rec.format.channels
         targetEncodingChoice = encodingFromSource(rec.format.encoding)
         targetFileFormat = when (val c = loadedContainer) {
-            null, is AudioFileFormat.Mp3 -> AudioFileFormat.Wav
+            null, is AudioFileFormat.Mp3, is AudioFileFormat.Flac -> AudioFileFormat.Wav
             else -> c
         }
         previewParamsKey = null
