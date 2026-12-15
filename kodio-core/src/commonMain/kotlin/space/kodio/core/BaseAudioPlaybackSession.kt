@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -261,6 +262,18 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
 
     final override suspend fun load(audioFlow: AudioFlow) {
         log.info { "load(): format=${audioFlow.format}" }
+        if (useTransportPlayback()) {
+            // The new flow replaces the old generation: end its feed loop and release
+            // its producer. A backpressured ingest would otherwise stay suspended
+            // (holding the decoder/file open) until the next play()/stop()/release().
+            abandonPlay()
+            _transportPaused.value = true
+            playbackJob?.cancel()
+            playbackJob = null
+            ingestJob?.cancel()
+            ingestJob = null
+            if (transport != null) onTransportStopped()
+        }
         discardTransport()
         _audioFlow.value = audioFlow
         _position.value = Duration.ZERO
@@ -338,7 +351,12 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         // A buffer truncated by an ingest failure is not replayable: re-ingest instead.
         // So is a finished ring that no longer holds the start (finite content over
         // the growable cap): "play again" must restart from offset 0.
-        if (existing != null && existing.isIngestComplete && existing.ingestFailure == null &&
+        // Ingest still running for this transport (e.g. play() while paused, with a
+        // backpressured ring waiting for the reader) is the same generation: continue
+        // from the cursor instead of re-collecting the flow from the start.
+        val ingestStillRunning = existing != null && ingestJob?.isActive == true
+        if (existing != null && (existing.isIngestComplete || ingestStillRunning) &&
+            existing.ingestFailure == null &&
             retainedFormat != null &&
             !(existing.hasBackpressure && existing.isFinished && existing.buffer.bufferedRange.first > 0L)
         ) {
@@ -363,13 +381,17 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 existing.prime()
                 onTransportResumed()
                 _state.value = State.Playing
-                playbackJob = scope.launch { runTransportFeedLoop(epoch, existing) }
+                playbackJob = scope.launch {
+                    runCatching {
+                        runTransportFeedLoop(epoch, existing)
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        failTransportGeneration(epoch, existing, it, "transport feed failed")
+                    }
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                if (endPlay(epoch)) {
-                    log.error(e) { "play() restart from retained buffer failed: ${e.message}" }
-                    _state.value = State.Error(e)
-                }
+                failTransportGeneration(epoch, existing, e, "play() restart from retained buffer failed")
             }
             return
         }
@@ -450,10 +472,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                     runTransportFeedLoop(epoch, controller)
                 }.onFailure {
                     if (it is CancellationException) throw it
-                    if (endPlay(epoch)) {
-                        log.error(it) { "transport feed failed: ${it.message}" }
-                        _state.value = State.Error(it)
-                    }
+                    failTransportGeneration(epoch, controller, it, "transport feed failed")
                 }
             }
         } catch (e: Exception) {
@@ -463,6 +482,31 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 _state.value = State.Error(e)
             }
         }
+    }
+
+    /**
+     * The feed loop of generation [epoch] failed (device error). Reports
+     * [State.Error] and stops ingest: nothing feeds [controller] any more, so a
+     * backpressured ingest would otherwise stay suspended forever, holding the
+     * producer open. An interrupted ingest is marked failed so the truncated
+     * buffer is not replayed as if complete; a later resume() plays what is
+     * buffered and a later play() re-ingests.
+     */
+    private suspend fun failTransportGeneration(
+        epoch: Int,
+        controller: TransportController,
+        error: Throwable,
+        message: String,
+    ) {
+        if (!endPlay(epoch)) return
+        log.error(error) { "$message: ${error.message}" }
+        val job = ingestJob
+        if (transport === controller && job != null) {
+            job.cancelAndJoin()
+            if (ingestJob === job) ingestJob = null
+            if (!controller.isIngestComplete) controller.markIngestFailed(error)
+        }
+        _state.value = State.Error(error)
     }
 
     private suspend fun runTransportFeedLoop(epoch: Int, controller: TransportController) {
@@ -597,10 +641,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                             runTransportFeedLoop(epoch, t)
                         }.onFailure {
                             if (it is CancellationException) throw it
-                            if (endPlay(epoch)) {
-                                log.error(it) { "resume feed failed: ${it.message}" }
-                                _state.value = State.Error(it)
-                            }
+                            failTransportGeneration(epoch, t, it, "resume feed failed")
                         }
                     }
                 }

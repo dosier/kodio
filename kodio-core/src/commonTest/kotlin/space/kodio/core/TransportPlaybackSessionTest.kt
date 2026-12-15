@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withTimeout
 import space.kodio.core.transport.AudioSink
 import space.kodio.core.transport.FakeAudioSink
@@ -369,6 +370,7 @@ class TransportPlaybackSessionTest {
     private fun longFlow(
         failAfterBytes: Int? = null,
         completion: CompletableDeferred<Throwable?>? = null,
+        collections: AtomicInt? = null,
     ): AudioFlow {
         val chunk = 3_000 // not a divisor of the ring capacity
         val source = flow {
@@ -381,7 +383,8 @@ class TransportPlaybackSessionTest {
                 emit(longPcm.copyOfRange(offset, end))
                 offset = end
             }
-        }.onCompletion { completion?.complete(it) }
+        }.onStart { collections?.incrementAndFetch() }
+            .onCompletion { completion?.complete(it) }
         return AudioFlow(format, source, knownByteCount = longPcm.size.toLong())
     }
 
@@ -547,6 +550,81 @@ class TransportPlaybackSessionTest {
         assertTrue(session.scopeJob.isCancelled)
     }
 
+    /** Regression: play() while Paused re-collected the flow and restarted at 0. */
+    @Test
+    fun finiteOverCap_playWhilePaused_continuesFromCursor() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val collections = AtomicInt(0)
+        session.holdFeed.value = true
+        session.load(longFlow(collections = collections))
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        session.pause()
+        val t = assertNotNull(session.currentTransport())
+        val cursorAtPause = t.readCursor
+        assertTrue(cursorAtPause > 0L)
+        session.holdFeed.value = false
+
+        session.play() // Player.start() after Player.pause()
+        assertTrue(t === session.currentTransport(), "same generation: transport must be kept")
+        assertTrue(t.readCursor >= cursorAtPause, "cursor reset to ${t.readCursor}")
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+
+        assertEquals(1, collections.load(), "flow must not be collected again")
+        assertPlayedContiguous(session.sink.writes, from = 0L)
+        session.release()
+    }
+
+    /** Regression: a device error left a backpressured ingest suspended, holding the producer. */
+    @Test
+    fun finiteOverCap_feedFailure_cancelsProducer() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val completion = CompletableDeferred<Throwable?>()
+        session.holdFeed.value = true
+        session.load(longFlow(completion = completion))
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        session.writeFailure = IllegalStateException("output route gone")
+        session.holdFeed.value = false
+        val terminal = withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Error } }
+        assertEquals("output route gone", assertIs<AudioPlaybackSession.State.Error>(terminal).error.message)
+
+        val cause = withTimeout(2_000) { completion.await() }
+        assertIs<kotlin.coroutines.cancellation.CancellationException>(cause)
+
+        // A later play() re-ingests from the start (the truncated buffer is not replayed).
+        session.writeFailure = null
+        val writesBefore = session.sink.writes.size
+        session.play()
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        assertPlayedContiguous(session.sink.writes.drop(writesBefore), from = 0L)
+        session.release()
+    }
+
+    /** Regression: load() of another flow left the old backpressured ingest suspended. */
+    @Test
+    fun finiteOverCap_loadWhileIngestWaits_cancelsProducer() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val completion = CompletableDeferred<Throwable?>()
+        session.holdFeed.value = true
+        session.load(longFlow(completion = completion))
+        session.play()
+        session.awaitIngestWaitingForSpace()
+
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 4 }
+        session.load(AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+        val cause = withTimeout(2_000) { completion.await() }
+        assertIs<kotlin.coroutines.cancellation.CancellationException>(cause)
+        assertIs<AudioPlaybackSession.State.Ready>(session.state.value)
+
+        session.holdFeed.value = false
+        session.play()
+        withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        session.release()
+    }
+
     @Test
     fun finiteOverCap_producerError_surfacesAsErrorAfterPlayingDecodedAudio() = runRealTimeTest {
         val session = FakeTransportSession(bufferConfig = overCapConfig)
@@ -591,6 +669,10 @@ private class FakeTransportSession(
         feedHeld.value = false
     }
 
+    /** When set, device writes throw it (simulates a lost output route). */
+    @kotlin.concurrent.Volatile
+    var writeFailure: Throwable? = null
+
     /** Simulated frames still held by the device (see deviceQueuedFrames). */
     val queuedFrames = kotlin.concurrent.atomics.AtomicLong(0L)
 
@@ -606,6 +688,7 @@ private class FakeTransportSession(
             seekEpoch: Long,
             mediaByteOffset: Long,
         ) {
+            writeFailure?.let { throw it }
             sink.write(data, offset, length, seekEpoch, mediaByteOffset)
             writeCount.incrementAndFetch()
             firstWrite.complete(Unit)
