@@ -280,6 +280,106 @@ class FlacCodecTest {
         assertEquals(listOf(16L until 48L), result.damage.concealedRanges)
     }
 
+    /** Frames of an old Flake stream: fixed-blocksize bit set, but numbered by first sample. */
+    private fun oldFlakeFrames(sizes: List<Int>): List<ByteArray> {
+        val starts = sizes.runningFold(0) { acc, n -> acc + n }
+        return sizes.indices.map { FlacFixtures.constantFrame(starts[it], blockSize = sizes[it], channels = 2, value = 5) }
+    }
+
+    @Test
+    fun oldFlakeStreamsCountGapsInSamples() {
+        // IETF subset/27: the frame numbers are sample numbers although the fixed-blocksize bit
+        // is set. A destroyed header (frame 2, samples 48..63) and a broken body (frame 4,
+        // samples 112..127) must both keep timing, as in a variable-blocksize stream.
+        val frames = oldFlakeFrames(listOf(16, 32, 16, 48, 16, 32)).toMutableList()
+        val clean = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 160))
+        assertEquals(160L * FlacFixtures.TINY_FRAME_BYTES, clean.sizeInBytes)
+        assertTrue(clean.damage.concealedRanges.isEmpty())
+
+        val headerLength = 4 + 1 + 2 + 1 // codes, 1-byte number, 16-bit block size, CRC-8
+        frames[4] = frames[4].copyOf().also { it[headerLength] = 0x80.toByte() } // padding bit set
+        frames.removeAt(2)
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 160))
+        assertEquals(160L * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertEquals(listOf(48L until 64L, 112L until 128L), result.damage.concealedRanges)
+    }
+
+    @Test
+    fun oldFlakeStreamDamagedBeforeTwoFramesVerifyUsesStreamInfoBlockSizes() {
+        // Frame 1 is lost before two verified frames show how the stream counts. STREAMINFO's
+        // differing minimum and maximum block sizes say it is not really fixed-blocksize.
+        val frames = oldFlakeFrames(listOf(16, 32, 16, 48)).toMutableList().also { it.removeAt(1) }
+        val header = FlacFixtures.tinyHeader().also { FlacFixtures.setBlockSizes(it, min = 16, max = 48) }
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 112, header = header))
+        assertEquals(112L * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertEquals(listOf(16L until 48L), result.damage.concealedRanges)
+    }
+
+    @Test
+    fun lostFinalFrameIsPaddedWhenItsBytesRemain() {
+        // The last frame's header is destroyed, so no later frame number reveals the loss. Its
+        // bytes are still there and STREAMINFO is short by less than one block: pad with silence.
+        val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(3)).pcmBytes()
+        val frames = List(3) { FlacFixtures.tinyFrame(it) }
+        frames[2][6] = (frames[2][6].toInt() xor 0x01).toByte()
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 3L * FlacFixtures.TINY_BLOCK))
+        val pcm = result.pcmBytes()
+
+        val block = FlacFixtures.TINY_BLOCK.toLong()
+        val bytesPerBlock = FlacFixtures.TINY_BLOCK * FlacFixtures.TINY_FRAME_BYTES
+        assertEquals(clean.size, pcm.size)
+        assertContentEquals(clean.copyOf(2 * bytesPerBlock), pcm.copyOf(2 * bytesPerBlock))
+        assertTrue(pcm.copyOfRange(2 * bytesPerBlock, pcm.size).all { it == 0.toByte() })
+        assertEquals(listOf(2 * block until 3 * block), result.damage.concealedRanges)
+        assertEquals(null, result.damage.streamInfoMismatch)
+    }
+
+    @Test
+    fun lostFinalFrameAfterConcealedFrameIsPadded() {
+        val frames = List(4) { FlacFixtures.tinyFrame(it) }
+        frames[2][100] = (frames[2][100].toInt() xor 0x55).toByte() // body: concealed via its header
+        frames[3][6] = (frames[3][6].toInt() xor 0x01).toByte() // header destroyed
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 4L * FlacFixtures.TINY_BLOCK))
+        val block = FlacFixtures.TINY_BLOCK.toLong()
+        assertEquals(4 * block * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertEquals(listOf(2 * block until 3 * block, 3 * block until 4 * block), result.damage.concealedRanges)
+    }
+
+    @Test
+    fun truncatedDownloadIsNotPadded() {
+        // Partial downloads: STREAMINFO promises 4 frames, the file stops early. Nothing there was
+        // lost to damage, so no silence is added beyond what the bytes describe.
+        val block = FlacFixtures.TINY_BLOCK.toLong()
+        val frames = List(4) { FlacFixtures.tinyFrame(it) }
+        fun decodeCut(lastFrameBytes: Int) = FlacDecoder.decode(
+            FlacFixtures.stream(frames.take(3) + frames[3].copyOf(lastFrameBytes), totalSamples = 4 * block)
+        )
+
+        val atBoundary = decodeCut(0)
+        assertEquals(3 * block * FlacFixtures.TINY_FRAME_BYTES, atBoundary.sizeInBytes)
+        assertTrue(atBoundary.damage.concealedRanges.isEmpty())
+
+        val insideHeader = decodeCut(5) // the 7-byte header is incomplete
+        assertEquals(3 * block * FlacFixtures.TINY_FRAME_BYTES, insideHeader.sizeInBytes)
+        assertTrue(insideHeader.damage.concealedRanges.isEmpty())
+
+        // An intact header with a partial body is concealed through that header, as before.
+        val insideBody = decodeCut(40)
+        assertEquals(listOf(3 * block until 4 * block), insideBody.damage.concealedRanges)
+        assertEquals(4 * block * FlacFixtures.TINY_FRAME_BYTES, insideBody.sizeInBytes)
+    }
+
+    @Test
+    fun lostFinalFrameIsNotPaddedBeyondOneBlock() {
+        // STREAMINFO is short by two blocks: that is no longer one lost final frame, and cannot be
+        // told apart from a wrong total, so nothing is padded.
+        val frames = List(3) { FlacFixtures.tinyFrame(it) }
+        frames[2][6] = (frames[2][6].toInt() xor 0x01).toByte()
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 4L * FlacFixtures.TINY_BLOCK))
+        assertEquals(2L * FlacFixtures.TINY_BLOCK * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertTrue(result.damage.concealedRanges.isEmpty())
+    }
+
     private fun assertUnsupported(bytes: ByteArray, vararg fragments: String) {
         val error = assertFailsWith<AudioFileReadError.UnsupportedFormat> { AudioFileReader.read(bytes) }
         for (f in fragments) assertTrue(error.message!!.contains(f), error.message)

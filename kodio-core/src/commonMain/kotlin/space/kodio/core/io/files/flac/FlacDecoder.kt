@@ -22,6 +22,9 @@ internal object FlacDecoder {
 
     private const val MAX_LPC_ORDER = 32
 
+    /** Longest frame header: sync and codes (4), coded number (7), block size (2), sample rate (2), CRC-8 (1). */
+    private const val MAX_FRAME_HEADER_BYTES = 16
+
     /**
      * Largest gap in the frame numbering that is filled with silence (frames whose headers were
      * damaged), in frames. In samples the gap may be at most this many of the largest block seen
@@ -119,7 +122,15 @@ internal object FlacDecoder {
         var lastBlockSize = 0
         var nominalBlockSize = 0 // block size of a fixed-blocksize stream
         var largestBlockSize = 0 // largest block size of an accepted or concealed frame
-        var fixedSizesConsistent = true // false for streams such as old Flake files that vary it anyway
+        var fixedSizesConsistent = true // false for frame-numbered streams that vary the block size anyway
+        // Old Flake files (IETF subset/27) set the fixed-blocksize bit but code sample numbers.
+        // Two CRC-16-verified frames in a row decide it. Until then, guess from STREAMINFO: a
+        // truly fixed-blocksize stream has equal minimum and maximum block sizes (Flake's do not).
+        var fixedBitCountsSamples = info.minBlockSize != info.maxBlockSize
+        var lastWasDecoded = false // the last accepted frame passed CRC-16 (not concealed)
+        // Where the bytes not yet explained by a frame start: the end of the last decoded frame, or
+        // the body of the last concealed one. Used to recognise a final frame lost to damage.
+        var unexplainedFrom = header.firstFrameOffset
 
         var concealedSamples = 0L
 
@@ -157,9 +168,10 @@ internal object FlacDecoder {
             val blockSize = frameHeader.blockSize
             val number = frameHeader.number
             val variable = frameHeader.variableBlockSize
-            val expectedNumber = when {
+            var countsSamples = variable || fixedBitCountsSamples
+            var expectedNumber = when {
                 lastNumber < 0 -> number
-                variable -> lastNumber + lastBlockSize
+                countsSamples -> lastNumber + lastBlockSize
                 else -> lastNumber + 1
             }
 
@@ -180,6 +192,10 @@ internal object FlacDecoder {
                     lastNumber = number
                     lastBlockSize = blockSize
                     largestBlockSize = maxOf(largestBlockSize, blockSize)
+                    lastWasDecoded = false
+                    // A body cut off by the end of the data explains every byte up to it (a partial
+                    // download); a body that broke earlier may hide a lost final frame after it.
+                    unexplainedFrom = if (e is FlacEndOfDataException) bytes.size else frameHeader.bodyOffset
                     // The header passed CRC-8 and is in sequence, so its block size is as good as a
                     // decoded frame's; without it a gap right after concealed frames would be lost.
                     if (!variable && nominalBlockSize == 0) nominalBlockSize = blockSize
@@ -193,11 +209,24 @@ internal object FlacDecoder {
                 // AudioFormat, so this cannot be represented; fail instead of playing it wrong.
                 throw FlacFormatChangeException(describeFormatChange(frameHeader, info, decodedSamples, framesDecoded == 0))
             }
+            if (!variable && lastWasDecoded && lastBlockSize > 1) {
+                // Two verified frames in a row say how a fixed-blocksize stream numbers its frames.
+                val countsSamplesNow = when (number) {
+                    lastNumber + lastBlockSize -> true
+                    lastNumber + 1 -> false
+                    else -> fixedBitCountsSamples
+                }
+                if (countsSamplesNow != fixedBitCountsSamples) {
+                    fixedBitCountsSamples = countsSamplesNow
+                    countsSamples = countsSamplesNow
+                    expectedNumber = if (countsSamples) lastNumber + lastBlockSize else lastNumber + 1
+                }
+            }
             if (number != expectedNumber) {
                 val missing = number - expectedNumber
                 val gap = when {
                     missing <= 0 -> 0L
-                    variable -> missing
+                    countsSamples -> missing
                     fixedSizesConsistent && missing <= MAX_CONCEALED_FRAMES -> missing * nominalBlockSize
                     else -> 0L
                 }
@@ -214,7 +243,7 @@ internal object FlacDecoder {
             if (!variable) {
                 if (nominalBlockSize == 0) {
                     nominalBlockSize = blockSize
-                } else if (blockSize != nominalBlockSize && lastNumber >= 0 && number == lastNumber + 1) {
+                } else if (blockSize != nominalBlockSize && !countsSamples && lastNumber >= 0 && number == lastNumber + 1) {
                     fixedSizesConsistent = false
                 }
             }
@@ -225,7 +254,19 @@ internal object FlacDecoder {
             out.writeInterleaved(frame.channels, blockSize, info.channels, outBytes, shift)
             decodedSamples += blockSize
             framesDecoded++
+            lastWasDecoded = true
             pos = frame.endOffset
+            unexplainedFrom = pos
+        }
+
+        if (framesDecoded > 0) {
+            val missing = lostFinalFrame(info.totalSamples, decodedSamples, largestBlockSize, bytes.size - unexplainedFrom)
+            // Only if the result stays within the damage limits: padding must never make a
+            // decodable file fail.
+            if (missing > 0 && (concealedSamples + missing) * 2 <= decodedSamples + missing) {
+                logger.debug { "FLAC final frame lost to damage: padding $missing samples" }
+                conceal(missing)
+            }
         }
 
         if (framesDecoded == 0) {
@@ -263,6 +304,23 @@ internal object FlacDecoder {
             header = header,
             damage = FlacDamage(concealed, lostSyncBytes, streamInfoMismatch),
         )
+    }
+
+    /**
+     * Samples of a final frame whose header was destroyed, or 0. No later frame number can reveal
+     * such a frame, so this relies on STREAMINFO's total, which is untrusted (inflated totals and
+     * partial downloads are common). Padding needs all of:
+     * - a known [totalSamples] exceeding [decodedSamples] by at most [largestBlockSize] (one frame);
+     * - more than [MAX_FRAME_HEADER_BYTES] [unexplainedBytes] after the last decoded or concealed
+     *   frame. A frame header is at most that long, so these bytes held a whole header that failed
+     *   to parse, which is damage. A download cut inside the last header leaves fewer bytes and is
+     *   not padded; one cut after an intact header is concealed through that header, and its body
+     *   then runs to the end of the data, leaving nothing unexplained.
+     */
+    private fun lostFinalFrame(totalSamples: Long, decodedSamples: Long, largestBlockSize: Int, unexplainedBytes: Int): Long {
+        if (totalSamples <= 0 || unexplainedBytes <= MAX_FRAME_HEADER_BYTES) return 0
+        val shortfall = totalSamples - decodedSamples
+        return if (shortfall in 1..largestBlockSize.toLong()) shortfall else 0
     }
 
     private fun describeFormatChange(

@@ -3,7 +3,7 @@ package space.kodio.core.io.files.flac
 /**
  * MSB-first bit reader over a [ByteArray], as used by FLAC frames.
  *
- * Reads past [end] throw [FlacFormatException] so truncated files fail cleanly.
+ * Reads past [end] throw [FlacEndOfDataException] so truncated files fail cleanly.
  */
 internal class FlacBitReader(
     private val data: ByteArray,
@@ -32,7 +32,7 @@ internal class FlacBitReader(
         var result = 0L
         var remaining = n
         while (remaining > 0) {
-            if (bytePos >= end) throw FlacFormatException("Unexpected end of FLAC data")
+            if (bytePos >= end) throw FlacEndOfDataException()
             val available = 8 - bitPos
             val take = if (remaining < available) remaining else available
             val shift = available - take
@@ -62,7 +62,7 @@ internal class FlacBitReader(
     fun readUnary(): Int {
         var count = 0
         while (true) {
-            if (bytePos >= end) throw FlacFormatException("Unexpected end of FLAC data")
+            if (bytePos >= end) throw FlacEndOfDataException()
             val current = (data[bytePos].toInt() shl bitPos) and 0xFF
             if (current == 0) {
                 count += 8 - bitPos
@@ -89,7 +89,10 @@ internal class FlacBitReader(
     }
 }
 
-internal class FlacFormatException(message: String) : Exception(message)
+internal open class FlacFormatException(message: String) : Exception(message)
+
+/** A read ran past the end of the data: the frame (or file) is truncated. */
+internal class FlacEndOfDataException : FlacFormatException("Unexpected end of FLAC data")
 
 /**
  * The stream changes sample rate, channel count or bit depth between frames (or its frames

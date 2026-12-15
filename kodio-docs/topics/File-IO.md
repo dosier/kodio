@@ -23,7 +23,7 @@ Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFil
 
 FLAC decodes to signed little-endian PCM: 16-bit for sources up to 16 bits, 24-bit up to 24 bits, and 32-bit above that. Odd depths such as 12 or 20 bits are scaled up to the next container. FLAC files with more than two channels are rejected with `UnsupportedFormat`, and so are streams whose sample rate, channel count or bit depth changes between frames.
 
-Damaged FLAC frames are decoded as silence of the same length, so the rest of the audio keeps its timing, and a warning is logged. A file where more than half of the audio is damaged, or where no frame decodes at all, is rejected with `InvalidFile`; decoding stops early once the damaged part clearly outweighs the rest, so a broken file cannot inflate into a huge recording.
+Damaged FLAC frames are decoded as silence of the same length, so the rest of the audio keeps its timing, and a warning is logged. This includes a damaged last frame when the file's own sample count shows exactly one frame missing; a file that simply stops early, such as a partial download, is not padded past the last frame it contains. A file where more than half of the audio is damaged, or where no frame decodes at all, is rejected with `InvalidFile`; decoding stops early once the damaged part clearly outweighs the rest, so a broken file cannot inflate into a huge recording.
 
 ## Format detection {id="detection"}
 
