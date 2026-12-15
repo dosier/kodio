@@ -57,6 +57,35 @@ player.use { p ->
 }
 ```
 
+## Seeking and long audio {id="seeking"}
+
+`player.seekTo(position)` moves playback and returns `SeekResult.Applied` or
+`SeekResult.Unsupported`. On `Unsupported` the position does not change.
+`player.bufferedRange` shows the part of the audio you can seek into right now.
+
+```kotlin
+when (player.seekTo(30.seconds)) {
+    SeekResult.Applied -> Unit
+    SeekResult.Unsupported -> println("30 s is outside ${player.bufferedRange.value}")
+}
+```
+
+How much audio the player keeps depends on its size after conversion to the
+playback format. That is uncompressed PCM, so it is much larger than an MP3 or
+FLAC file:
+
+- Up to 64 MB (about 3 minutes of 48 kHz stereo float): the player keeps all
+  of it. You can seek anywhere, also ahead of what was decoded so far.
+- Longer audio with a known length (a recording or a decoded file): the player
+  keeps a sliding window of the most recent 60 seconds (at most 64 MB).
+  Decoding pauses when the window is full and continues as playback frees
+  space, so the whole file still plays from the start. You can seek inside the
+  window and ahead of it. Seeking back past the start of the window returns
+  `Unsupported`. To start over, call `start()` once playback has finished, or
+  load the audio again.
+- Live audio with no known length: the player keeps the most recent 60 seconds
+  and drops older audio. Seeking ahead of the live edge returns `Unsupported`.
+
 ## Output device selection {id="device"}
 
 Play audio to a specific output device (headphones, speakers, etc.):
