@@ -34,6 +34,14 @@ internal object FlacDecoder {
     )
     private const val MAX_CONCEALED_GAP = MAX_CONCEALED_FRAMES * MAX_BLOCK_SIZE
 
+    /**
+     * How far concealed silence may run ahead of really decoded audio, in samples per channel,
+     * before decoding stops. The "more than half damaged" rule is checked again at the end; this
+     * bound applies while decoding, so a small crafted file cannot make the decoder allocate
+     * huge amounts of silence before that check.
+     */
+    private const val MAX_CONCEALED_LEAD = MAX_CONCEALED_GAP
+
     /** Target size of one output chunk; see [ChunkedPcmWriter]. */
     const val DEFAULT_CHUNK_BYTES = 1 shl 20
 
@@ -75,6 +83,8 @@ internal object FlacDecoder {
      * trusted: every frame is decoded and a mismatch is only logged.
      *
      * @throws FlacFormatException if no frame decodes, or more than half of the output is concealed.
+     *   Decoding also stops as soon as concealed silence exceeds the decoded audio by more than
+     *   [MAX_CONCEALED_LEAD] samples, so damage cannot inflate the output without bound.
      * @throws FlacFormatChangeException if a frame's sample rate, channel count or bit depth differs
      *   from STREAMINFO (a mid-stream change, or STREAMINFO disagreeing with the frames).
      */
@@ -109,7 +119,17 @@ internal object FlacDecoder {
         var nominalBlockSize = 0 // block size of a fixed-blocksize stream
         var fixedSizesConsistent = true // false for streams such as old Flake files that vary it anyway
 
+        var concealedSamples = 0L
+
         fun conceal(samples: Long) {
+            val realSamples = decodedSamples - concealedSamples
+            if (concealedSamples + samples > realSamples + MAX_CONCEALED_LEAD) {
+                throw FlacFormatException(
+                    "FLAC stream is too damaged: ${concealedSamples + samples} samples concealed " +
+                        "but only $realSamples decoded"
+                )
+            }
+            concealedSamples += samples
             concealed += decodedSamples until decodedSamples + samples
             out.writeSilence(samples)
             decodedSamples += samples
@@ -201,7 +221,6 @@ internal object FlacDecoder {
             pos = frame.endOffset
         }
 
-        val concealedSamples = concealed.sumOf { it.last - it.first + 1 }
         if (framesDecoded == 0) {
             throw FlacFormatException("No decodable FLAC frames found")
         }

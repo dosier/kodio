@@ -223,6 +223,37 @@ class FlacCodecTest {
         assertTrue(error.message!!.contains("damaged"), error.message)
     }
 
+    @Test
+    fun brokenHeadersCannotInflateConcealment() {
+        // One real 65535-sample frame, then 2000 in-sequence headers (CRC-8 valid, 65535 samples
+        // each) whose body fails at once. Concealing all of them would need 524 MB; decoding must
+        // stop once the silence runs MAX_CONCEALED_LEAD samples ahead of the real audio.
+        val block = 65535
+        val parts = ArrayList<ByteArray>()
+        parts += FlacFixtures.constantFrame(0, blockSize = block, channels = 2, value = 1)
+        for (n in 1 until 2000) {
+            val frame = FlacFixtures.constantFrame(n, blockSize = block, channels = 2)
+            val headerLength = 4 + FlacFixtures.codedNumber(n).size + 3
+            parts += frame.copyOf(headerLength) + byteArrayOf(0x80.toByte()) // padding bit set
+        }
+        val bytes = FlacFixtures.stream(parts, totalSamples = 2000L * block)
+        val error = assertFailsWith<FlacFormatException> { FlacDecoder.decode(bytes) }
+        assertTrue(error.message!!.contains("concealed but only $block decoded"), error.message)
+        assertFailsWith<AudioFileReadError.InvalidFile> { AudioFileReader.read(bytes) }
+    }
+
+    @Test
+    fun frameNumberJumpsCannotInflateConcealment() {
+        // Fixed-blocksize 65535-sample frames numbered 0, 65, 130, ...: each claims 64 lost frames
+        // (4M samples of silence). 50 of them would need 838 MB of output.
+        val block = 65535
+        val frames = List(50) { FlacFixtures.constantFrame(it * 65, blockSize = block, channels = 2) }
+        val bytes = FlacFixtures.stream(frames, totalSamples = 50L * block)
+        val error = assertFailsWith<FlacFormatException> { FlacDecoder.decode(bytes) }
+        assertTrue(error.message!!.contains("concealed but only ${2 * block} decoded"), error.message)
+        assertFailsWith<AudioFileReadError.InvalidFile> { AudioFileReader.read(bytes) }
+    }
+
     private fun assertUnsupported(bytes: ByteArray, vararg fragments: String) {
         val error = assertFailsWith<AudioFileReadError.UnsupportedFormat> { AudioFileReader.read(bytes) }
         for (f in fragments) assertTrue(error.message!!.contains(f), error.message)

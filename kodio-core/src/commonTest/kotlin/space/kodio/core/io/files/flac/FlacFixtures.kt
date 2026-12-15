@@ -105,6 +105,7 @@ internal object FlacFixtures {
     /**
      * A frame of [channels] independent CONSTANT subframes holding [value] at [bits] (8, 16 or 24).
      * Uses block size code 7 (16-bit size field); [sampleRateCode] goes into the header as is.
+     * With [variable], the frame is from a variable-blocksize stream and [number] is a sample number.
      */
     fun constantFrame(
         number: Int,
@@ -113,14 +114,15 @@ internal object FlacFixtures {
         sampleRateCode: Int = 0,
         value: Int = 0,
         bits: Int = 16,
+        variable: Boolean = false,
     ): ByteArray {
-        require(number in 0..127 && channels in 1..8 && blockSize in 1..65536)
+        require(channels in 1..8 && blockSize in 1..65536)
         val sampleSizeCode = when (bits) { 8 -> 1; 16 -> 4; 24 -> 6; else -> error("bits $bits") }
         val header = byteArrayOf(
-            0xFF.toByte(), 0xF8.toByte(),
+            0xFF.toByte(), if (variable) 0xF9.toByte() else 0xF8.toByte(),
             ((7 shl 4) or sampleRateCode).toByte(),
             (((channels - 1) shl 4) or (sampleSizeCode shl 1)).toByte(), // independent channels
-            number.toByte(),
+        ) + codedNumber(number) + byteArrayOf(
             ((blockSize - 1) ushr 8).toByte(), (blockSize - 1).toByte(),
             0, // CRC-8
         )
