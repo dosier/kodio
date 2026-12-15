@@ -467,13 +467,20 @@ class PlayerState internal constructor(
                     if (transportBufferSeen || player.supportsTransportSeek ||
                         !player.bufferedRange.value.isEmpty
                     ) {
-                        // Out-of-window / pre-buffer on a transport session —
-                        // keep scrubber position but do not invent a clipped PCM timeline.
+                        // Out-of-window on a transport session: the seek was rejected
+                        // and playback did not move. Do not invent a clipped PCM
+                        // timeline; snap the scrubber back to the real position and
+                        // keep it tracking playback (the session stays Playing, so
+                        // observePlayerState will not restart the ticker for us).
                         transportBufferSeen = true
-                        _progress.floatValue = clamped
                         _resumeAfterSeek.value = false
+                        if (totalMs > 0L) {
+                            _progress.floatValue = (player.position.value.inWholeMilliseconds.toFloat() /
+                                totalMs.toFloat()).coerceIn(0f, 1f)
+                        }
+                        if (_isPlaying.value) startProgressTicker()
                         logger.debug {
-                            "seek Unsupported on transport session; skipping PCM fallback"
+                            "seek Unsupported on transport session; position unchanged"
                         }
                         return
                     }
