@@ -115,7 +115,7 @@ class FlacCodecTest {
         )
         val result = FlacDecoder.decode(stream)
         assertContentEquals(clean.pcmBytes(), result.pcmBytes())
-        assertEquals(0, result.damage.corruptFrames)
+        assertTrue(result.damage.concealedRanges.isEmpty())
         assertEquals(junk.size.toLong(), result.damage.lostSyncBytes)
     }
 
@@ -135,6 +135,73 @@ class FlacCodecTest {
         val pcm = FlacDecoder.decode(largest).pcmBytes()
         assertEquals(65535 * 4, pcm.size)
         assertEquals(7, pcm[pcm.size - 2].toInt())
+    }
+
+    @Test
+    fun corruptedSubframeIsConcealedWithSilence() {
+        val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(3)).pcmBytes()
+        val frames = List(3) { FlacFixtures.tinyFrame(it) }
+        frames[1][100] = (frames[1][100].toInt() xor 0x55).toByte() // subframe data: CRC-8 still passes
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 3L * FlacFixtures.TINY_BLOCK))
+        val pcm = result.pcmBytes()
+
+        val block = FlacFixtures.TINY_BLOCK
+        val frameRange = block * FlacFixtures.TINY_FRAME_BYTES until 2 * block * FlacFixtures.TINY_FRAME_BYTES
+        assertEquals(clean.size, pcm.size)
+        for (i in pcm.indices) {
+            if (i in frameRange) assertEquals(0, pcm[i].toInt(), "byte $i") else assertEquals(clean[i], pcm[i], "byte $i")
+        }
+        assertEquals(listOf(block.toLong() until 2L * block), result.damage.concealedRanges)
+    }
+
+    @Test
+    fun frameWithDamagedHeaderLeavesSilenceInItsPlace() {
+        // Frame 1's CRC-8 fails, so its header and body are skipped; frame 2's number shows the gap.
+        val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(3)).pcmBytes()
+        val frames = List(3) { FlacFixtures.tinyFrame(it) }
+        frames[1][6] = (frames[1][6].toInt() xor 0x01).toByte()
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 3L * FlacFixtures.TINY_BLOCK))
+        val pcm = result.pcmBytes()
+
+        val bytesPerBlock = FlacFixtures.TINY_BLOCK * FlacFixtures.TINY_FRAME_BYTES
+        assertEquals(clean.size, pcm.size)
+        assertTrue(pcm.copyOfRange(bytesPerBlock, 2 * bytesPerBlock).all { it == 0.toByte() })
+        assertContentEquals(clean.copyOfRange(2 * bytesPerBlock, clean.size), pcm.copyOfRange(2 * bytesPerBlock, pcm.size))
+        assertEquals(frames[1].size.toLong(), result.damage.lostSyncBytes)
+    }
+
+    @Test
+    fun falseSyncWithValidCrc8ButWrongFrameNumberAddsNoSilence() {
+        // A copy of a real header (CRC-8 valid, frame number 5) followed by junk between frames 0 and 1.
+        val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(2)).pcmBytes()
+        val fake = FlacFixtures.tinyFrame(5).copyOf(20)
+        val stream = FlacFixtures.stream(
+            listOf(FlacFixtures.tinyFrame(0), fake, FlacFixtures.tinyFrame(1)),
+            totalSamples = 2L * FlacFixtures.TINY_BLOCK,
+        )
+        val result = FlacDecoder.decode(stream)
+        assertContentEquals(clean, result.pcmBytes())
+        assertTrue(result.damage.concealedRanges.isEmpty())
+    }
+
+    @Test
+    fun underReportedTotalSamplesDoesNotTruncate() {
+        // IETF faulty/05: STREAMINFO says fewer samples than the frames hold.
+        val bytes = tinyFlac()
+        FlacFixtures.setTotalSamples(bytes, 100)
+        val result = FlacDecoder.decode(bytes)
+        assertEquals(640, result.pcmBytes().size)
+        assertEquals(100L, result.damage.streamInfoMismatch)
+    }
+
+    @Test
+    fun mostlyDamagedStreamIsRejected() {
+        val frames = List(3) { FlacFixtures.tinyFrame(it) }
+        for (i in 0..1) frames[i][100] = (frames[i][100].toInt() xor 0x55).toByte()
+        val error = assertFailsWith<AudioFileReadError.InvalidFile> {
+            AudioFileReader.read(FlacFixtures.stream(frames, totalSamples = 3L * FlacFixtures.TINY_BLOCK))
+        }
+        assertTrue(error.message!!.contains("damaged"), error.message)
     }
 
     @Test

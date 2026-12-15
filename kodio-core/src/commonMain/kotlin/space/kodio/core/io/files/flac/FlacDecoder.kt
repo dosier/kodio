@@ -20,6 +20,13 @@ internal object FlacDecoder {
     /** Largest block size RFC 9639 allows (the frame header could encode 65536). */
     const val MAX_BLOCK_SIZE = 65535
 
+    /**
+     * Largest gap in the frame numbering that is filled with silence (frames whose headers were
+     * damaged), in frames and in samples. A larger jump is taken as a renumbered stream.
+     */
+    private const val MAX_CONCEALED_FRAMES = 64L
+    private const val MAX_CONCEALED_GAP = MAX_CONCEALED_FRAMES * MAX_BLOCK_SIZE
+
     class Result(
         val pcm: ByteArray,
         val sampleRate: Int,
@@ -29,14 +36,31 @@ internal object FlacDecoder {
         val damage: FlacDamage,
     )
 
-    /** What the decoder had to skip; internal, for logging and tests. */
+    /** What the decoder had to repair or skip; internal, for logging and tests. */
     class FlacDamage(
-        /** Frames whose header passed CRC-8 but whose body failed to decode. */
-        val corruptFrames: Int,
+        /**
+         * Output sample ranges (per channel, 0-based) filled with silence: frames whose header
+         * passed CRC-8 but whose body failed to decode, and gaps in the frame numbering.
+         */
+        val concealedRanges: List<LongRange>,
         /** Bytes scanned past while looking for the next valid frame header (false syncs included). */
         val lostSyncBytes: Long,
-    )
+        /** STREAMINFO total samples when it is known and differs from the decoded count, else null. */
+        val streamInfoMismatch: Long?,
+    ) {
+        val concealedSamples: Long get() = concealedRanges.sumOf { it.last - it.first + 1 }
+    }
 
+    /**
+     * Decodes every frame of [bytes].
+     *
+     * Damage policy (like libFLAC's decode-through-errors): a frame whose header passes CRC-8 but
+     * whose subframes or CRC-16 fail is replaced by silence of the same length, so timing is kept.
+     * Bytes that are not a valid frame header are skipped. STREAMINFO's total sample count is not
+     * trusted: every frame is decoded and a mismatch is only logged.
+     *
+     * @throws FlacFormatException if no frame decodes, or more than half of the output is concealed.
+     */
     fun decode(bytes: ByteArray): Result {
         val header = parseFlacStreamHeader(bytes)
         val info = header.streamInfo
@@ -56,13 +80,26 @@ internal object FlacDecoder {
         // and grow per frame. The frame header can describe at most 65535 samples.
         var channelBuffers = Array(info.channels) { LongArray(info.maxBlockSize.coerceAtLeast(16)) }
         var pos = header.firstFrameOffset
-        var decodedSamples = 0L
+        var decodedSamples = 0L // output samples per channel, concealed ones included
         var framesDecoded = 0
-        var framesSkipped = 0
         var lostSyncBytes = 0L
+        val concealed = ArrayList<LongRange>()
+
+        // Frame-number bookkeeping, used to tell real frames from false syncs and to find frames
+        // lost to damaged headers. In a fixed-blocksize stream the coded number counts frames,
+        // in a variable-blocksize stream it counts samples.
+        var lastNumber = -1L // coded number of the last accepted or concealed frame; -1 = none yet
+        var lastBlockSize = 0
+        var nominalBlockSize = 0 // block size of a fixed-blocksize stream
+        var fixedSizesConsistent = true // false for streams such as old Flake files that vary it anyway
+
+        fun conceal(samples: Long) {
+            concealed += decodedSamples until decodedSamples + samples
+            out.writeSilence(samples, frameBytes)
+            decodedSamples += samples
+        }
 
         while (pos + 2 <= bytes.size) {
-            if (info.totalSamples > 0 && decodedSamples >= info.totalSamples) break
             val frameHeader = if (isFrameSync(bytes, pos)) parseFrameHeader(bytes, pos, info) else null
             if (frameHeader == null) {
                 // Not a frame start (or a false sync that fails CRC-8): cheap path, no exception.
@@ -78,31 +115,81 @@ internal object FlacDecoder {
             if (frameHeader.blockSize > channelBuffers[0].size) {
                 channelBuffers = Array(info.channels) { LongArray(frameHeader.blockSize) }
             }
+            val blockSize = frameHeader.blockSize
+            val number = frameHeader.number
+            val variable = frameHeader.variableBlockSize
+            val expectedNumber = when {
+                lastNumber < 0 -> number
+                variable -> lastNumber + lastBlockSize
+                else -> lastNumber + 1
+            }
 
             val frame = try {
                 decodeFrame(bytes, frameHeader, info, channelBuffers)
             } catch (e: FlacFormatException) {
-                logger.debug { "Skipping invalid FLAC frame at offset $pos: ${e.message}" }
-                framesSkipped++
+                if (number != expectedNumber) {
+                    // The header passed CRC-8 by chance (a false sync inside frame data), or the
+                    // frame is out of place. Either way it says nothing reliable: skip it.
+                    lostSyncBytes++
+                } else {
+                    logger.debug { "Concealing damaged FLAC frame at offset $pos: ${e.message}" }
+                    conceal(blockSize.toLong())
+                    lastNumber = number
+                    lastBlockSize = blockSize
+                }
                 pos++
                 continue
             }
 
-            var blockSize = frame.blockSize
-            if (info.totalSamples > 0) {
-                blockSize = minOf(blockSize.toLong(), info.totalSamples - decodedSamples).toInt()
+            if (number != expectedNumber) {
+                val missing = number - expectedNumber
+                val gap = when {
+                    missing <= 0 -> 0L
+                    variable -> missing
+                    fixedSizesConsistent && missing <= MAX_CONCEALED_FRAMES -> missing * nominalBlockSize
+                    else -> 0L
+                }
+                if (gap in 1..MAX_CONCEALED_GAP) {
+                    // Frames whose headers were destroyed: keep timing with silence.
+                    conceal(gap)
+                } else {
+                    logger.debug { "FLAC frame number jumps from $expectedNumber to $number" }
+                }
             }
+            if (!variable) {
+                if (nominalBlockSize == 0) {
+                    nominalBlockSize = blockSize
+                } else if (blockSize != nominalBlockSize && lastNumber >= 0 && number == lastNumber + 1) {
+                    fixedSizesConsistent = false
+                }
+            }
+            lastNumber = number
+            lastBlockSize = blockSize
+
             out.writeInterleaved(frame.channels, blockSize, info.channels, outBytes, shift)
             decodedSamples += blockSize
             framesDecoded++
             pos = frame.endOffset
         }
 
+        val concealedSamples = concealed.sumOf { it.last - it.first + 1 }
         if (framesDecoded == 0) {
             throw FlacFormatException("No decodable FLAC frames found")
         }
-        if (framesSkipped > 0) {
-            logger.warn { "FLAC decode skipped $framesSkipped corrupt frame(s)" }
+        if (concealedSamples * 2 > decodedSamples) {
+            throw FlacFormatException(
+                "FLAC stream is too damaged: $concealedSamples of $decodedSamples samples could not be decoded"
+            )
+        }
+        if (concealed.isNotEmpty()) {
+            logger.warn {
+                "FLAC decode replaced ${concealed.size} damaged frame(s) or gap(s) with silence " +
+                    "($concealedSamples samples), first at ${concealed.take(3).joinToString()}"
+            }
+        }
+        val streamInfoMismatch = info.totalSamples.takeIf { it > 0 && it != decodedSamples }
+        if (streamInfoMismatch != null) {
+            logger.warn { "FLAC STREAMINFO says $streamInfoMismatch samples, decoded $decodedSamples" }
         }
         if (lostSyncBytes > 0) {
             logger.debug { "FLAC decode skipped $lostSyncBytes byte(s) outside frames" }
@@ -118,7 +205,7 @@ internal object FlacDecoder {
             channels = info.channels,
             bitsPerSample = outBits,
             header = header,
-            damage = FlacDamage(corruptFrames = framesSkipped, lostSyncBytes = lostSyncBytes),
+            damage = FlacDamage(concealed, lostSyncBytes, streamInfoMismatch),
         )
     }
 
@@ -154,6 +241,9 @@ internal object FlacDecoder {
         /** First byte after the header (and its CRC-8). */
         val bodyOffset: Int,
         val blockSize: Int,
+        /** Variable-blocksize stream: [number] is a sample number, else a frame number. */
+        val variableBlockSize: Boolean,
+        val number: Long,
         val channelCode: Int,
         val channelCount: Int,
         val bitsPerSample: Int,
@@ -189,10 +279,14 @@ internal object FlacDecoder {
             first == 0xFE -> 6
             else -> return null
         }
+        // Value bits of the first byte; the mask may keep the length prefix's terminating 0 bit.
+        var number = (first and (0x7F ushr extraBytes)).toLong()
         p++
         if (p + extraBytes > bytes.size) return null
         repeat(extraBytes) {
-            if (bytes[p].toInt() and 0xC0 != 0x80) return null
+            val b = bytes[p].toInt() and 0xFF
+            if (b and 0xC0 != 0x80) return null
+            number = (number shl 6) or (b and 0x3F).toLong()
             p++
         }
 
@@ -230,7 +324,8 @@ internal object FlacDecoder {
             channelCode <= 10 -> 2
             else -> return null
         }
-        return FrameHeader(start, crcPos + 1, blockSize, channelCode, channelCount, bitsPerSample)
+        val variableBlockSize = (bytes[start + 1].toInt() and 0x01) != 0
+        return FrameHeader(start, crcPos + 1, blockSize, variableBlockSize, number, channelCode, channelCount, bitsPerSample)
     }
 
     private fun decodeFrame(
@@ -408,6 +503,13 @@ internal object FlacDecoder {
             var newSize = data.size.toLong() * 2
             while (newSize < required) newSize *= 2
             data = data.copyOf(minOf(newSize, (Int.MAX_VALUE - 8).toLong()).toInt())
+        }
+
+        fun writeSilence(samples: Long, frameBytes: Int) {
+            val required = size.toLong() + samples * frameBytes
+            ensureCapacity(required)
+            data.fill(0, size, required.toInt())
+            size = required.toInt()
         }
 
         fun toByteArray(): ByteArray = if (size == data.size) data else data.copyOf(size)
