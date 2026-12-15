@@ -65,7 +65,7 @@ Register it in your manifest:
 
 ### Runtime permissions {id="android-runtime-permissions" collapsible="true"}
 
-On Android 6.0+, you also need to request the permission at runtime. If you're using Compose, `RecorderState` handles this automatically:
+On Android 6.0+, you also need to request the permission at runtime. If you're using Compose, `RecorderState` from the [compose-recording](Recorder-State.md#dependency) artifact handles this automatically:
 
 ```kotlin
 val recorderState = rememberRecorderState()

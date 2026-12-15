@@ -29,6 +29,11 @@ interface KodioPublishingExtension {
 
 val extension = extensions.create<KodioPublishingExtension>("kodioPublishing")
 
+// Give the project the published version too, so a dependency constraint on a
+// sibling's published coordinates (e.g. compose -> compose-recording) resolves to
+// that sibling project inside this build instead of to Maven.
+version = findProperty("kodio.version")?.toString() ?: "0.0.1-SNAPSHOT"
+
 afterEvaluate {
     // Get version from gradle.properties
     val kodioVersion = project.findProperty("kodio.version")?.toString() ?: "0.0.1-SNAPSHOT"

@@ -63,7 +63,7 @@ fun DynamicPlayer() {
 
 ## Record then play {id="record-play"}
 
-Common pattern: record audio, then immediately enable playback:
+Common pattern: record audio, then immediately enable playback. `rememberRecorderState` comes from the [compose-recording](Recorder-State.md#dependency) artifact:
 
 ```kotlin
 @Composable

@@ -227,7 +227,11 @@ class PlayerState internal constructor(
             }
 
             observePlayerState(player)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            // Don't leave the state stuck loading, which would keep the play button disabled.
+            _isLoading.value = false
+            throw e
+        } catch (e: Throwable) {
             logger.error(e) { "Error loading recording: ${e.message}" }
             stateMutex.withLock {
                 _error.value = AudioError.from(e)
@@ -291,7 +295,7 @@ class PlayerState internal constructor(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             logger.error(e) { "Error starting playback: ${e.message}" }
             _error.value = AudioError.from(e)
         }
@@ -367,7 +371,9 @@ class PlayerState internal constructor(
         try {
             player.load(source)
             _isReady.value = true
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             logger.error(e) { "Error reloading source recording: ${e.message}" }
             _error.value = AudioError.from(e)
         }
@@ -499,7 +505,7 @@ class PlayerState internal constructor(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             logger.error(e) { "Error seeking: ${e.message}" }
             _resumeAfterSeek.value = false
             _isPlaying.value = false

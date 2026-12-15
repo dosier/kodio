@@ -65,7 +65,7 @@ suspend fun playToDevice(recording: AudioRecording) {
 
 ## In Compose {id="compose"}
 
-Load devices in a coroutine and pass the selected device to `rememberRecorderState`:
+Load devices in a coroutine and pass the selected device to `rememberRecorderState`, from the [compose-recording](Recorder-State.md#dependency) artifact:
 
 ```kotlin
 @Composable

@@ -3,6 +3,7 @@ package space.kodio.compose.internal
 import space.kodio.core.AudioFormat
 import space.kodio.core.Endianness
 import space.kodio.core.FloatPrecision
+import space.kodio.core.InternalKodioApi
 import space.kodio.core.SampleEncoding
 import kotlin.math.abs
 import kotlin.math.max
@@ -47,8 +48,11 @@ internal fun sampleAbsoluteAmplitude(
 
 /**
  * RMS amplitude of a PCM [chunk] using [format]'s encoding (not PCM16-LE-only).
+ *
+ * Public only so `compose-recording` can compute live amplitudes for `RecorderState`.
  */
-internal fun calculateRmsAmplitude(chunk: ByteArray, format: AudioFormat): Float {
+@InternalKodioApi
+fun calculateRmsAmplitude(chunk: ByteArray, format: AudioFormat): Float {
     if (chunk.isEmpty()) return 0f
     val bytesPerSample = format.bytesPerSample.coerceAtLeast(1)
     if (chunk.size < bytesPerSample) return 0f
