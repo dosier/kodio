@@ -22,6 +22,9 @@ internal object FlacDecoder {
 
     private const val MAX_LPC_ORDER = 32
 
+    /** Deepest source decoded with 32-bit samples; see [SampleBuffers]. */
+    private const val MAX_INT_SAMPLE_BITS = 24
+
     /** Longest frame header: sync and codes (4), coded number (7), block size (2), sample rate (2), CRC-8 (1). */
     private const val MAX_FRAME_HEADER_BYTES = 16
 
@@ -125,8 +128,7 @@ internal object FlacDecoder {
 
         // STREAMINFO block sizes are untrusted (IETF faulty/01 under-reports them); start there
         // and grow per frame. The frame header can describe at most 65535 samples.
-        var channelBuffers = Array(info.channels) { LongArray(info.maxBlockSize.coerceAtLeast(16)) }
-        val lpcCoefficients = LongArray(MAX_LPC_ORDER)
+        val buffers = SampleBuffers(info.channels, info.maxBlockSize.coerceAtLeast(16))
         var pos = header.firstFrameOffset
         var decodedSamples = 0L // output samples per channel, concealed ones included
         var framesDecoded = 0
@@ -183,10 +185,6 @@ internal object FlacDecoder {
                 pos = next
                 continue
             }
-            if (frameHeader.blockSize > channelBuffers[0].size || frameHeader.channelCount > channelBuffers.size) {
-                val size = maxOf(frameHeader.blockSize, channelBuffers[0].size)
-                channelBuffers = Array(maxOf(frameHeader.channelCount, info.channels)) { LongArray(size) }
-            }
             val blockSize = frameHeader.blockSize
             val number = frameHeader.number
             val variable = frameHeader.variableBlockSize
@@ -213,8 +211,8 @@ internal object FlacDecoder {
             val maxRead = if (trusted) maxOf(allowance, frameHeader.verbatimBytes) else allowance
             val end = if (bytes.size - pos > maxRead) pos + maxRead else bytes.size
             val reader = FlacBitReader(bytes, frameHeader.bodyOffset, end)
-            val frame = try {
-                decodeFrame(bytes, reader, frameHeader, channelBuffers, lpcCoefficients)
+            val frameEnd = try {
+                decodeFrame(bytes, reader, frameHeader, buffers)
             } catch (e: FlacFormatException) {
                 failedBytesRead += minOf(reader.bytePos, end) - pos
                 if (!trusted) {
@@ -300,11 +298,15 @@ internal object FlacDecoder {
             lastBlockSize = blockSize
             largestBlockSize = maxOf(largestBlockSize, blockSize)
 
-            out.writeInterleaved(frame.channels, blockSize, info.channels, outBytes, shift)
+            if (frameHeader.bitsPerSample > MAX_INT_SAMPLE_BITS) {
+                out.writeInterleaved(buffers.longs, blockSize, info.channels, outBytes, shift)
+            } else {
+                out.writeInterleaved(buffers.ints, blockSize, info.channels, outBytes, shift)
+            }
             decodedSamples += blockSize
             framesDecoded++
             lastWasDecoded = true
-            pos = frame.endOffset
+            pos = frameEnd
             unexplainedFrom = pos
         }
 
@@ -407,11 +409,38 @@ internal object FlacDecoder {
 
     // --- Frames ------------------------------------------------------------------
 
-    private class DecodedFrame(
-        val blockSize: Int,
-        val channels: Array<LongArray>,
-        val endOffset: Int,
-    )
+    /**
+     * Per-channel sample buffers, reused across frames. Sources of up to [MAX_INT_SAMPLE_BITS] bits
+     * decode into [ints] (a side channel then needs at most 25 bits, and residuals are 32-bit as in
+     * libFLAC); deeper ones into [longs]. Kotlin/JS emulates Long, which made 64-bit samples about
+     * 60 times slower to decode there. Each set is allocated when a frame first needs it, and grows as needed.
+     */
+    private class SampleBuffers(private val channels: Int, private val initialSize: Int) {
+        var ints: Array<IntArray> = emptyArray()
+            private set
+        var longs: Array<LongArray> = emptyArray()
+            private set
+        val intCoefficients = IntArray(MAX_LPC_ORDER)
+        val longCoefficients = LongArray(MAX_LPC_ORDER)
+
+        fun ints(channelCount: Int, blockSize: Int): Array<IntArray> {
+            val current = ints
+            if (current.size < channelCount || current.isEmpty() || current[0].size < blockSize) {
+                val size = maxOf(blockSize, if (current.isEmpty()) initialSize else current[0].size)
+                ints = Array(maxOf(channelCount, channels)) { IntArray(size) }
+            }
+            return ints
+        }
+
+        fun longs(channelCount: Int, blockSize: Int): Array<LongArray> {
+            val current = longs
+            if (current.size < channelCount || current.isEmpty() || current[0].size < blockSize) {
+                val size = maxOf(blockSize, if (current.isEmpty()) initialSize else current[0].size)
+                longs = Array(maxOf(channelCount, channels)) { LongArray(size) }
+            }
+            return longs
+        }
+    }
 
     private fun isFrameSync(bytes: ByteArray, pos: Int): Boolean =
         bytes[pos] == 0xFF.toByte() && (bytes[pos + 1].toInt() and 0xFE) == 0xF8
@@ -543,24 +572,30 @@ internal object FlacDecoder {
         )
     }
 
-    /** Decodes the frame body that [reader] starts at; on failure, its position is how far it read. */
-    private fun decodeFrame(
-        bytes: ByteArray,
-        reader: FlacBitReader,
-        header: FrameHeader,
-        buffers: Array<LongArray>,
-        lpcCoefficients: LongArray,
-    ): DecodedFrame {
+    /**
+     * Decodes the frame body that [reader] starts at into [buffers] and returns the offset just
+     * past the frame; on failure, the reader's position is how far it read.
+     */
+    private fun decodeFrame(bytes: ByteArray, reader: FlacBitReader, header: FrameHeader, buffers: SampleBuffers): Int {
         val bitsPerSample = header.bitsPerSample
         val channelCode = header.channelCode
         val blockSize = header.blockSize
+        // Chosen by the frame's own depth: a frame that disagrees with STREAMINFO is never output
+        // (it fails as a format change), but must decode, or fail, exactly as before.
+        val wide = bitsPerSample > MAX_INT_SAMPLE_BITS
+        val ints = if (wide) null else buffers.ints(header.channelCount, blockSize)
+        val longs = if (wide) buffers.longs(header.channelCount, blockSize) else null
 
         for (ch in 0 until header.channelCount) {
             val sideChannel = (channelCode == 8 && ch == 1) ||
                 (channelCode == 9 && ch == 0) ||
                 (channelCode == 10 && ch == 1)
             val depth = bitsPerSample + if (sideChannel) 1 else 0
-            decodeSubframe(reader, buffers[ch], blockSize, depth, lpcCoefficients)
+            if (ints != null) {
+                decodeSubframe(reader, ints[ch], blockSize, depth, buffers.intCoefficients)
+            } else {
+                decodeSubframe(reader, longs!![ch], blockSize, depth, buffers.longCoefficients)
+            }
         }
         reader.alignToByte()
 
@@ -570,9 +605,127 @@ internal object FlacDecoder {
             throw FlacFormatException("Frame CRC-16 mismatch")
         }
 
-        undoChannelDecorrelation(channelCode, buffers, blockSize)
-        return DecodedFrame(blockSize, buffers, reader.bytePos)
+        if (ints != null) {
+            undoChannelDecorrelation(channelCode, ints, blockSize)
+        } else {
+            undoChannelDecorrelation(channelCode, longs!!, blockSize)
+        }
+        return reader.bytePos
     }
+
+    // --- 32-bit path (sources of up to 24 bits) -------------------------------------
+    //
+    // Exact for every valid stream: decorrelation, fixed prediction and residuals stay within
+    // 32 bits, and LPC sums that might not are computed wider (see restoreLpc).
+
+    private fun undoChannelDecorrelation(channelCode: Int, ch: Array<IntArray>, n: Int) {
+        when (channelCode) {
+            8 -> { // left / side
+                val left = ch[0]; val side = ch[1]
+                for (i in 0 until n) side[i] = left[i] - side[i]
+            }
+            9 -> { // side / right
+                val side = ch[0]; val right = ch[1]
+                for (i in 0 until n) side[i] = side[i] + right[i]
+            }
+            10 -> { // mid / side
+                val mid = ch[0]; val side = ch[1]
+                for (i in 0 until n) {
+                    val s = side[i]
+                    val m = (mid[i] shl 1) or (s and 1)
+                    mid[i] = (m + s) shr 1
+                    side[i] = (m - s) shr 1
+                }
+            }
+        }
+    }
+
+    private fun decodeSubframe(reader: FlacBitReader, out: IntArray, blockSize: Int, depth: Int, coefs: IntArray) {
+        if (reader.readInt(1) != 0) throw FlacFormatException("Subframe padding bit set")
+        val type = reader.readInt(6)
+        var wasted = 0
+        if (reader.readInt(1) == 1) {
+            wasted = reader.readUnary() + 1
+        }
+        val bits = depth - wasted
+        if (bits <= 0) throw FlacFormatException("Wasted bits ($wasted) exceed sample depth ($depth)")
+
+        when {
+            type == 0 -> {
+                val value = reader.readSignedInt(bits)
+                out.fill(value, 0, blockSize)
+            }
+            type == 1 -> for (i in 0 until blockSize) out[i] = reader.readSignedInt(bits)
+            type in 8..12 -> decodeFixed(reader, out, blockSize, bits, order = type - 8)
+            type >= 32 -> decodeLpc(reader, out, blockSize, bits, order = type - 31, coefs)
+            else -> throw FlacFormatException("Reserved subframe type $type")
+        }
+
+        if (wasted > 0) {
+            for (i in 0 until blockSize) out[i] = out[i] shl wasted
+        }
+    }
+
+    private fun decodeFixed(reader: FlacBitReader, out: IntArray, blockSize: Int, bits: Int, order: Int) {
+        if (order > blockSize) throw FlacFormatException("Predictor order $order exceeds block size $blockSize")
+        for (i in 0 until order) out[i] = reader.readSignedInt(bits)
+        decodeResidual(reader, out, blockSize, order)
+        when (order) {
+            0 -> Unit
+            1 -> for (i in 1 until blockSize) out[i] += out[i - 1]
+            2 -> for (i in 2 until blockSize) out[i] += 2 * out[i - 1] - out[i - 2]
+            3 -> for (i in 3 until blockSize) out[i] += 3 * out[i - 1] - 3 * out[i - 2] + out[i - 3]
+            4 -> for (i in 4 until blockSize) {
+                out[i] += 4 * out[i - 1] - 6 * out[i - 2] + 4 * out[i - 3] - out[i - 4]
+            }
+        }
+    }
+
+    /** [coefs] is scratch space for up to 32 coefficients, reused across subframes. */
+    private fun decodeLpc(reader: FlacBitReader, out: IntArray, blockSize: Int, bits: Int, order: Int, coefs: IntArray) {
+        if (order > blockSize) throw FlacFormatException("Predictor order $order exceeds block size $blockSize")
+        for (i in 0 until order) out[i] = reader.readSignedInt(bits)
+        val precision = reader.readInt(4) + 1
+        if (precision == 16) throw FlacFormatException("Invalid LPC coefficient precision")
+        val shift = reader.readSignedInt(5)
+        if (shift < 0) throw FlacFormatException("Negative LPC shift is not supported")
+        for (j in 0 until order) coefs[j] = reader.readSignedInt(precision)
+
+        decodeResidual(reader, out, blockSize, order)
+        restoreLpc(out, coefs, order, shift, blockSize, bits, precision)
+    }
+
+    /** Decodes the residual into `out[order until blockSize]`. */
+    private fun decodeResidual(reader: FlacBitReader, out: IntArray, blockSize: Int, order: Int) {
+        val method = reader.readInt(2)
+        val paramBits = when (method) {
+            0 -> 4
+            1 -> 5
+            else -> throw FlacFormatException("Reserved residual coding method $method")
+        }
+        val escape = (1 shl paramBits) - 1
+        val partitionOrder = reader.readInt(4)
+        val partitions = 1 shl partitionOrder
+        val partitionSize = blockSize shr partitionOrder
+        if (partitionSize shl partitionOrder != blockSize || partitionSize < order) {
+            throw FlacFormatException("Invalid residual partition order $partitionOrder for block size $blockSize")
+        }
+
+        var index = order
+        for (p in 0 until partitions) {
+            val count = if (p == 0) partitionSize - order else partitionSize
+            val param = reader.readInt(paramBits)
+            if (param == escape) {
+                val rawBits = reader.readInt(5)
+                for (i in 0 until count) out[index++] = reader.readSignedInt(rawBits)
+            } else {
+                reader.readRiceBlock(out, index, count, param)
+                index += count
+            }
+        }
+    }
+
+    // --- 64-bit path (sources of 25 to 32 bits) ------------------------------------
 
     private fun undoChannelDecorrelation(channelCode: Int, ch: Array<LongArray>, n: Int) {
         when (channelCode) {
@@ -595,8 +748,6 @@ internal object FlacDecoder {
             }
         }
     }
-
-    // --- Subframes ---------------------------------------------------------------
 
     private fun decodeSubframe(reader: FlacBitReader, out: LongArray, blockSize: Int, depth: Int, coefs: LongArray) {
         if (reader.readInt(1) != 0) throw FlacFormatException("Subframe padding bit set")
@@ -645,7 +796,7 @@ internal object FlacDecoder {
         for (i in 0 until order) out[i] = reader.readSigned(bits)
         val precision = reader.readInt(4) + 1
         if (precision == 16) throw FlacFormatException("Invalid LPC coefficient precision")
-        val shift = reader.readSigned(5).toInt()
+        val shift = reader.readSignedInt(5)
         if (shift < 0) throw FlacFormatException("Negative LPC shift is not supported")
         for (j in 0 until order) coefs[j] = reader.readSigned(precision)
 
@@ -728,6 +879,29 @@ internal object FlacDecoder {
         private fun seal() {
             if (used == 0) return
             chunks += if (used == current.size) current else current.copyOf(used)
+        }
+
+        fun writeInterleaved(channels: Array<IntArray>, blockSize: Int, channelCount: Int, bytesPerSample: Int, shift: Int) {
+            var i = 0
+            while (i < blockSize) {
+                val n = minOf(blockSize - i, framesAvailable())
+                val data = current
+                var p = used
+                val end = i + n
+                while (i < end) {
+                    for (ch in 0 until channelCount) {
+                        val v = channels[ch][i] shl shift
+                        data[p] = v.toByte()
+                        data[p + 1] = (v shr 8).toByte()
+                        if (bytesPerSample > 2) data[p + 2] = (v shr 16).toByte()
+                        if (bytesPerSample > 3) data[p + 3] = (v shr 24).toByte()
+                        p += bytesPerSample
+                    }
+                    i++
+                }
+                sizeInBytes += p - used
+                used = p
+            }
         }
 
         fun writeInterleaved(channels: Array<LongArray>, blockSize: Int, channelCount: Int, bytesPerSample: Int, shift: Int) {
