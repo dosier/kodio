@@ -152,13 +152,13 @@ internal class TransportController(
      * stays written.
      */
     suspend fun appendAwaitingSpace(chunk: ByteArray) {
-        if (backpressureCapacity == null) {
+        val capacity = backpressureCapacity ?: run {
             append(chunk)
             return
         }
         var src = 0
         while (src < chunk.size) {
-            val n = reserveWriteSpace(chunk.size - src)
+            val n = reserveWriteSpace(chunk.size - src, capacity)
             if (n == 0) {
                 spaceFreed.receive()
                 continue
@@ -168,16 +168,14 @@ internal class TransportController(
         }
     }
 
-    private fun reserveWriteSpace(wanted: Int): Int {
-        val capacity = backpressureCapacity ?: return wanted
-        return spaceLock.withLock {
+    private fun reserveWriteSpace(wanted: Int, capacity: Long): Int =
+        spaceLock.withLock {
             val writePos = buffer.writePosition
             val free = readCursorAtomic.load() + capacity - rewindReserve - writePos
             val n = free.coerceIn(0L, wanted.toLong()).toInt()
             if (n > 0) reservedWriteEnd = writePos + n
             n
         }
-    }
 
     private fun signalSpaceFreed() {
         if (backpressureCapacity != null) spaceFreed.trySend(Unit)

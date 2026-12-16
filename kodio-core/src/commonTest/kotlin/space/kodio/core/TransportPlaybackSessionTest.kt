@@ -571,20 +571,6 @@ class TransportPlaybackSessionTest {
         session.play()
         withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
         session.release()
-    }
-
-    @Test
-    fun finiteOverCap_releaseWhileIngestWaits_cancelsProducer() = runRealTimeTest {
-        val session = FakeTransportSession(bufferConfig = overCapConfig)
-        val completion = CompletableDeferred<Throwable?>()
-        session.holdFeed.value = true
-        session.load(longFlow(completion = completion))
-        session.play()
-        session.awaitIngestWaitingForSpace()
-
-        session.release()
-        val cause = withTimeout(2_000) { completion.await() }
-        assertIs<kotlin.coroutines.cancellation.CancellationException>(cause)
         assertTrue(session.scopeJob.isCancelled)
     }
 

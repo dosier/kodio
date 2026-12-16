@@ -272,10 +272,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
             // (holding the decoder/file open) until the next play()/stop()/release().
             abandonPlay()
             _transportPaused.value = true
-            playbackJob?.cancel()
-            playbackJob = null
-            ingestJob?.cancel()
-            ingestJob = null
+            cancelTransportJobs()
             if (transport != null) onTransportStopped()
         }
         discardTransport()
@@ -358,8 +355,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         // Ingest still running for this transport (e.g. play() while paused, with a
         // backpressured ring waiting for the reader) is the same generation: continue
         // from the cursor instead of re-collecting the flow from the start.
-        val ingestStillRunning = existing != null && ingestJob?.isActive == true
-        if (existing != null && (existing.isIngestComplete || ingestStillRunning) &&
+        if (existing != null && (existing.isIngestComplete || ingestJob?.isActive == true) &&
             existing.ingestFailure == null &&
             retainedFormat != null &&
             !(existing.hasBackpressure && existing.isFinished && existing.buffer.bufferedRange.first > 0L)
@@ -385,14 +381,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 existing.prime()
                 onTransportResumed()
                 _state.value = State.Playing
-                playbackJob = scope.launch {
-                    runCatching {
-                        runTransportFeedLoop(epoch, existing)
-                    }.onFailure {
-                        if (it is CancellationException) throw it
-                        failTransportGeneration(epoch, existing, it, "transport feed failed")
-                    }
-                }
+                playbackJob = launchFeedLoop(epoch, existing, "transport feed failed")
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 failTransportGeneration(epoch, existing, e, "play() restart from retained buffer failed")
@@ -403,10 +392,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         val epoch = beginPlay()
         _transportPaused.value = false
 
-        playbackJob?.cancel()
-        playbackJob = null
-        ingestJob?.cancel()
-        ingestJob = null
+        cancelTransportJobs()
 
         log.info { "play(): audioFlow.format=${audioFlow.format}, epoch=$epoch (transport)" }
         try {
@@ -470,14 +456,8 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 }
             }
 
-            playbackJob = scope.launch {
-                runCatching {
-                    controller.prime()
-                    runTransportFeedLoop(epoch, controller)
-                }.onFailure {
-                    if (it is CancellationException) throw it
-                    failTransportGeneration(epoch, controller, it, "transport feed failed")
-                }
+            playbackJob = launchFeedLoop(epoch, controller, "transport feed failed") {
+                controller.prime()
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -486,6 +466,34 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 _state.value = State.Error(e)
             }
         }
+    }
+
+    /**
+     * Launches the feed loop of generation [epoch] after [prelude]. A failure
+     * (other than cancellation) ends the generation via [failTransportGeneration].
+     */
+    private fun launchFeedLoop(
+        epoch: Int,
+        controller: TransportController,
+        message: String,
+        prelude: suspend () -> Unit = {},
+    ): Job = scope.launch {
+        try {
+            prelude()
+            runTransportFeedLoop(epoch, controller)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            failTransportGeneration(epoch, controller, e, message)
+        }
+    }
+
+    /** Cancels the feed loop and ingest of the current generation. */
+    private fun cancelTransportJobs() {
+        playbackJob?.cancel()
+        playbackJob = null
+        ingestJob?.cancel()
+        ingestJob = null
     }
 
     /**
@@ -637,16 +645,10 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 val format = transportFormat
                 if (t != null && playbackJob?.isActive != true && format != null) {
                     val epoch = beginPlay()
-                    playbackJob = scope.launch {
-                        runCatching {
-                            // Device may have been closed at EOS.
-                            ensureDeviceReadyForTransport(format)
-                            t.prime()
-                            runTransportFeedLoop(epoch, t)
-                        }.onFailure {
-                            if (it is CancellationException) throw it
-                            failTransportGeneration(epoch, t, it, "resume feed failed")
-                        }
+                    playbackJob = launchFeedLoop(epoch, t, "resume feed failed") {
+                        // Device may have been closed at EOS.
+                        ensureDeviceReadyForTransport(format)
+                        t.prime()
                     }
                 }
             } else {
@@ -665,10 +667,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
             } else {
                 onStop()
             }
-            playbackJob?.cancel()
-            playbackJob = null
-            ingestJob?.cancel()
-            ingestJob = null
+            cancelTransportJobs()
             discardTransport()
         }
     }
