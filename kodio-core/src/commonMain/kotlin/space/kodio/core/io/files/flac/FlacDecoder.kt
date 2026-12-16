@@ -148,6 +148,7 @@ internal object FlacDecoder {
         // truly fixed-blocksize stream has equal minimum and maximum block sizes (Flake's do not).
         var fixedBitCountsSamples = info.minBlockSize != info.maxBlockSize
         var lastWasDecoded = false // the last accepted frame passed CRC-16 (not concealed)
+        var lastWasConcealed = false // the last accepted frame was concealed through its trusted header
         var blockSteps = 0 // verified frame pairs whose numbers are exactly one block apart
         // Where the bytes not yet explained by a frame start: the end of the last decoded frame, or
         // the body of the last concealed one. Used to recognise a final frame lost to damage.
@@ -230,6 +231,7 @@ internal object FlacDecoder {
                     lastBlockSize = blockSize
                     largestBlockSize = maxOf(largestBlockSize, blockSize)
                     lastWasDecoded = false
+                    lastWasConcealed = true
                     // A body cut off by the end of the data explains every byte up to it (a partial
                     // download); a body that broke earlier may hide a lost final frame after it.
                     unexplainedFrom = if (e is FlacEndOfDataException) bytes.size else frameHeader.bodyOffset
@@ -246,14 +248,19 @@ internal object FlacDecoder {
                 // AudioFormat, so this cannot be represented; fail instead of playing it wrong.
                 throw FlacFormatChangeException(describeFormatChange(frameHeader, info, decodedSamples, framesDecoded == 0))
             }
-            if (!variable && lastWasDecoded && lastBlockSize > 1) {
+            if (!variable && (lastWasDecoded || lastWasConcealed) && lastBlockSize > 1) {
                 // Two verified frames in a row say how a fixed-blocksize stream numbers its frames.
+                // A concealed frame before this one also counts, but only to show frame numbering:
+                // its header passed CRC-8 and was in sequence, so its number and block size hold,
+                // and without it damage from the first frame on would hide a wrong guess until
+                // the frames lost in between are gone without concealment.
                 val step = number - lastNumber
                 val countsSamplesNow = when {
                     step == 1L -> false
                     // Sample numbers advance by at least the last block: frames were lost from a
                     // stream that counts frames.
                     step in 2 until lastBlockSize -> false
+                    !lastWasDecoded -> fixedBitCountsSamples
                     // Also what a frame-numbered stream shows after losing exactly lastBlockSize - 1
                     // frames. With a small block that gap would be concealed, so one such step is
                     // not proof; two are (losing that exact count twice is not plausible).
@@ -300,6 +307,7 @@ internal object FlacDecoder {
             decodedSamples += blockSize
             framesDecoded++
             lastWasDecoded = true
+            lastWasConcealed = false
             pos = frame.endOffset
             unexplainedFrom = pos
         }

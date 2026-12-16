@@ -346,6 +346,27 @@ class FlacCodecTest {
     }
 
     @Test
+    fun frameNumberedStreamWithUnequalStreamInfoBlockSizesConcealsDamageFromTheFirstFrame() {
+        // The numbering guess (sample numbers, from STREAMINFO min != max) is wrong and the damage
+        // starts at frame 0, so no two frames in a row verify before the next good frame. Frame 0
+        // is concealed through its header; the next good frame's number, counted from that
+        // concealed frame, must still show frame numbering and conceal the broken frames in
+        // between, instead of dropping them and moving the audio after them earlier.
+        val block = 160
+        val header = FlacFixtures.tinyHeader().also { FlacFixtures.setBlockSizes(it, min = 100, max = block) }
+        val total = 8L * block
+        for (broken in listOf(2, 3)) {
+            val frames = frameNumberedFrames(8, block).mapIndexed { i, f ->
+                if (i < broken) f.copyOf().also { it[it.size - 3] = (it[it.size - 3].toInt() xor 0x01).toByte() } else f
+            }
+            val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = total, header = header))
+            assertEquals(total * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes, "$broken frames broken")
+            assertEquals(broken * block.toLong(), result.damage.concealedSamples, "$broken frames broken")
+            assertEquals(0L, result.damage.concealedRanges.first().first, "$broken frames broken")
+        }
+    }
+
+    @Test
     fun smallBlockFrameNumberedStreamConcealsAGapOfOneBlockMinusOneFrames() {
         // IETF subset/03 shape: 16-sample blocks, numbered by frame. Losing exactly 15 headers
         // makes frame 16 look one block (16 sample numbers) after frame 0; with blocks this
