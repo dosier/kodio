@@ -81,7 +81,7 @@ private fun log(message: String) = logger.info { message }
 private const val WHISPER_PRICE_PER_MINUTE_USD = 0.006
 
 /**
- * Decodes a picked WAV/AIFF/AU/MP3 file (auto-detect via [AudioRecording.fromBytes])
+ * Decodes a picked WAV/AIFF/AU/MP3/FLAC file (auto-detect via [AudioRecording.fromBytes])
  * and transcribes it via the same chunked [OpenAIWhisperEngine] used by the live
  * recording tab. Each chunk is uploaded separately so results stream in as the
  * file is processed.
@@ -624,7 +624,7 @@ private fun FileUploadTab(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: AudioFileReadError.UnsupportedFormat) {
-                error = "Unsupported file format. Use WAV, AIFF, AU, or MP3."
+                error = "Unsupported file format. Use WAV, AIFF, AU, MP3, or FLAC."
                 isTranscribing = false
             } catch (e: Exception) {
                 val cls = e::class.simpleName ?: "Exception"
@@ -753,7 +753,7 @@ private fun FileControlsPanel(
             maxLines = 2,
         )
         Text(
-            "WAV · AIFF · AU · MP3",
+            "WAV · AIFF · AU · MP3 · FLAC",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

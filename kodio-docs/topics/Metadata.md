@@ -79,6 +79,8 @@ println(mp3.duration)
 
 Technical fields come from the `STREAMINFO` block. Tags come from the Vorbis comment block: `TITLE`, `ARTIST` (falling back to `ALBUMARTIST`), `ALBUM`, `TRACKNUMBER`, `DATE`, `GENRE`, and `COMMENT` (falling back to `DESCRIPTION`). Keys are case-insensitive and stored upper-case in `tags.raw`; repeated keys such as several `ARTIST` entries are joined with `"; "`.
 
+FLAC files with more than two channels throw `AudioFileReadError.UnsupportedFormat` from `readMetadata`, as they do when decoding.
+
 ## Notes {id="notes"}
 
 - Metadata parsing does not decode the full audio payload.

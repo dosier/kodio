@@ -179,7 +179,7 @@ private fun PlaybackShowcaseContent() {
     ) {
         SampleScreenHeader(
             title = "File playback",
-            subtitle = "Decode WAV / AIFF / AU / MP3 and inspect container metadata.",
+            subtitle = "Decode WAV / AIFF / AU / MP3 / FLAC and inspect container metadata.",
         )
 
         DeviceSelector(
@@ -320,9 +320,9 @@ private fun EmptyDropPane(
                 )
                 Text(
                     if (platformKind == PlatformKind.Desktop) {
-                        "WAV · AIFF · AU · MP3  ·  or drag and drop a file here"
+                        "WAV · AIFF · AU · MP3 · FLAC  ·  or drag and drop a file here"
                     } else {
-                        "WAV · AIFF · AU · MP3"
+                        "WAV · AIFF · AU · MP3 · FLAC"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

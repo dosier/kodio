@@ -30,9 +30,9 @@ Damaged FLAC frames are decoded as silence of the same length, so the rest of th
 Loaders probe **magic bytes** first, then fall back to the file name extension. There is no silent default to WAV.
 
 1. Explicit `fileFormat` argument wins.
-2. Otherwise magic-byte sniff (`RIFF`/`WAVE`, `FORM`/`AIFF`/`AIFC`, `.snd`, `ID3` or a validated MPEG frame header).
+2. Otherwise magic-byte sniff: the fixed signatures `RIFF`/`WAVE`, `FORM`/`AIFF`/`AIFC`, `.snd`, `fLaC` and `ID3`, then a validated MPEG frame header. A fixed signature wins over the MPEG frame-header scan, which can also match bytes inside other formats.
 3. Otherwise known extension from `fileName` / path.
-4. Magic wins if it disagrees with the extension.
+4. Magic wins if it disagrees with the extension, with one exception: some taggers prepend an ID3v2 tag to FLAC files, so a file that starts with `ID3` but is named `.flac` is read as FLAC. Without a `.flac` name (for example `AudioFileFormat.detect(bytes)`), such a file is detected as MP3; pass `AudioFileFormat.Flac` to read it.
 5. If still unknown, loaders throw `AudioFileReadError.UnsupportedFormat`. Empty input throws `InvalidFile`.
 
 ```kotlin
@@ -58,7 +58,7 @@ recording.saveAs(Path("my-recording.aiff"), fileFormat = AudioFileFormat.Aiff)
 recording.saveAs(Path("my-recording.au"), fileFormat = AudioFileFormat.Au)
 ```
 
-MP3 encode is not supported and throws `AudioFileWriteError.UnsupportedFormat`.
+MP3 and FLAC encode are not supported and throw `AudioFileWriteError.UnsupportedFormat`.
 
 For more control over the output, use the `AudioFlow` extensions:
 
@@ -128,7 +128,7 @@ See [Audio File Metadata](Metadata.md) for `AudioFileReader.readMetadata()` and 
 : The data is not a valid audio file (for example missing header or corrupt structure).
 
 `AudioFileReadError.UnsupportedFormat`
-: The format could not be detected, or the encoding is not supported (for example ADPCM, or MP3 encode).
+: The format could not be detected, or the encoding is not supported (for example ADPCM, or FLAC with more than two channels).
 
 `AudioFileReadError.IO`
 : A filesystem-level error occurred while reading.
@@ -148,7 +148,7 @@ try {
 ### Write errors {id="write-errors"}
 
 `AudioFileWriteError.UnsupportedFormat`
-: The audio format cannot be written to the target container (for example planar layout to WAV, or any MP3 encode).
+: The audio format cannot be written to the target container (for example planar layout to WAV, or any MP3 or FLAC encode).
 
 `AudioFileWriteError.IO`
 : A filesystem-level error occurred while writing.
