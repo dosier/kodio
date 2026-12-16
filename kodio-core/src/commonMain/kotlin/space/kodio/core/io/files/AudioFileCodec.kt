@@ -3,7 +3,6 @@ package space.kodio.core.io.files
 import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlinx.io.Sink
-import kotlinx.io.readByteArray
 import space.kodio.core.AudioFormat
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.aiff.AiffCodec
@@ -28,16 +27,15 @@ internal interface AudioFileCodec {
      */
     val hasExactMagic: Boolean get() = true
     fun readMetadata(source: Source): AudioFileMetadata
-    fun decode(source: Source): AudioSource
 
     /**
-     * Decodes a whole in-memory file to PCM. The default goes through [decode]; codecs that
-     * decode from a [ByteArray] anyway override it to skip the [Source] round trips.
+     * Decodes a whole in-memory file to PCM. The default reads [bytes] through [openStream];
+     * codecs that decode only whole, or from a [ByteArray] anyway, override it.
      */
-    fun decodeBytes(bytes: ByteArray): DecodedPcm {
-        val decoded = decode(Buffer().apply { write(bytes) })
-        return DecodedPcm(decoded.format, listOf(decoded.source.readByteArray()))
-    }
+    fun decodeBytes(bytes: ByteArray): DecodedPcm =
+        checkNotNull(openStream(bytes.asUncopiedSource(), { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }, bytes.size.toLong())) {
+            "$format does not stream: override decodeBytes"
+        }.readAllToDecodedPcm()
 
     /**
      * Reads the metadata of a whole in-memory file. The default goes through [readMetadata];
@@ -45,10 +43,58 @@ internal interface AudioFileCodec {
      */
     fun readMetadataBytes(bytes: ByteArray): AudioFileMetadata = readMetadata(Buffer().apply { write(bytes) })
     fun encode(from: AudioSource, to: Sink)
+
+    /**
+     * Reads the header from [source] (positioned at the start of the file) and returns a decoder
+     * that reads the rest chunk by chunk, or null if this codec decodes this file only whole
+     * (callers then fall back to [decodeBytes]); null leaves [source] unread. [chunkBytes] picks
+     * the target chunk size for the decoded format. [inputBytes] is the size of the whole input
+     * when known, to recognise a length header that cannot be right; null skips that check.
+     * The decoder reads [source] but never closes it.
+     *
+     * @throws AudioFileReadError if the header is invalid or unsupported.
+     */
+    fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long? = null): StreamingPcmDecoder? = null
 }
 
 /** Decoded PCM in [format], split into [chunks] that the receiver takes ownership of. */
 internal class DecodedPcm(val format: AudioFormat, val chunks: List<ByteArray>)
+
+/** Decodes a file chunk by chunk; see [AudioFileCodec.openStream]. Not thread-safe. */
+internal interface StreamingPcmDecoder {
+    /** PCM layout of every chunk. */
+    val format: AudioFormat
+
+    /**
+     * PCM bytes the header announces, or null if unknown. Untrusted: the decoded length may differ,
+     * and the streaming reader holds its output to this count.
+     */
+    val expectedByteCount: Long?
+
+    /**
+     * Returns the next chunk of PCM in [format] (whole sample frames; the caller owns the array),
+     * or null at the end. Blocks while reading the source. On an error, the PCM decoded before it
+     * is returned first (the last chunk may be short), and the error is thrown by the next call.
+     *
+     * @throws AudioFileReadError if the data is invalid or unsupported. Errors of the source
+     *   propagate as they are.
+     */
+    fun nextChunk(): ByteArray?
+}
+
+/** Decodes the rest of this stream into one [AudioSource]. */
+internal fun StreamingPcmDecoder.readAllToAudioSource(): AudioSource {
+    val pcm = Buffer()
+    while (true) pcm.write(nextChunk() ?: break)
+    return AudioSource.of(format, pcm)
+}
+
+/** Decodes the rest of this stream into the chunks it produces. */
+internal fun StreamingPcmDecoder.readAllToDecodedPcm(): DecodedPcm {
+    val chunks = ArrayList<ByteArray>()
+    while (true) chunks += nextChunk() ?: break
+    return DecodedPcm(format, chunks)
+}
 
 internal object AudioFileCodecs {
     val all: List<AudioFileCodec> = listOf(WavCodec, AiffCodec, AuCodec, Mp3Codec, FlacCodec)

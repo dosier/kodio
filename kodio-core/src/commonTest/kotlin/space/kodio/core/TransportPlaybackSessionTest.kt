@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withTimeout
+import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.transport.AudioSink
 import space.kodio.core.transport.FakeAudioSink
 import space.kodio.core.transport.VirtualClock
@@ -18,7 +19,9 @@ import space.kodio.core.transport.bytesForDuration
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -214,6 +217,38 @@ class TransportPlaybackSessionTest {
     }
 
     @Test
+    fun kodioPlay_flowFailingMidStream_throwsAfterPlayingDecodedPcm() = runRealTimeTest {
+        // Kodio.play(AudioFileReader(path).stream()) on a file damaged halfway: the audio before
+        // the damage plays, then the call throws instead of returning as if all went well.
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 6 }
+        val decodeError = AudioFileReadError.InvalidFile("FLAC stream is too damaged")
+        val flow = AudioFlow(
+            format,
+            flow {
+                emit(pcm)
+                throw decodeError
+            },
+            knownByteCount = pcm.size * 10L,
+        )
+        val thrown = assertFailsWith<AudioError> {
+            withTimeout(5_000) { Kodio.playAudioFlow(Player(session), flow) }
+        }
+        assertEquals(decodeError.message, thrown.cause?.message)
+        assertEquals(pcm.size, session.sink.writes.sumOf { it.bytes.size })
+    }
+
+    @Test
+    fun kodioPlay_completeFlow_returnsNormally() = runRealTimeTest {
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 6 }
+        withTimeout(5_000) {
+            Kodio.playAudioFlow(Player(session), AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+        }
+        assertEquals(pcm.size, session.sink.writes.sumOf { it.bytes.size })
+    }
+
+    @Test
     fun playAfterIngestFailure_reingestsInsteadOfReplayingTruncatedBuffer() = runRealTimeTest {
         val session = FakeTransportSession()
         val pcm = ByteArray(format.bytesPerFrame * 160) { 7 }
@@ -349,6 +384,36 @@ class TransportPlaybackSessionTest {
                 }
             }
         }
+        session.release()
+    }
+
+    /**
+     * A streamed FLAC file plays from offset 0 to its end. Kept far below
+     * [PlaybackBufferConfig.maxBytes]: until the transport makes ingest wait for space, a longer
+     * flow keeps only its last part.
+     */
+    @Test
+    fun streamedFlac_playsEveryByteFromStart() = runRealTimeTest {
+        val flac = space.kodio.core.io.files.flac.FlacFixtures.multiFrameTiny(100) // 2 s, 64 KB of PCM
+        val expected = space.kodio.core.io.files.AudioFileReader.read(flac).toByteArray()
+        val audio = space.kodio.core.io.files.AudioFileReader.stream(flac)
+        assertEquals(expected.size.toLong(), audio.knownByteCount)
+
+        val session = FakeTransportSession()
+        session.load(audio)
+        session.play()
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+
+        val writes = session.sink.writes
+        assertEquals(0L, writes.first().mediaByteOffset)
+        var offset = 0L
+        val played = ByteArray(writes.sumOf { it.bytes.size })
+        for (w in writes) {
+            assertEquals(offset, w.mediaByteOffset, "writes must be contiguous")
+            w.bytes.copyInto(played, offset.toInt())
+            offset += w.bytes.size
+        }
+        assertContentEquals(expected, played)
         session.release()
     }
 }

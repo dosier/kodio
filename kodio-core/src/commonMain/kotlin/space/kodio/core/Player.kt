@@ -218,3 +218,15 @@ inline fun <T> Player.use(block: (Player) -> T): T {
         release()
     }
 }
+
+/**
+ * Starts playback and waits until it ends. Unlike [Player.awaitComplete], an end in
+ * [AudioPlaybackSession.State.Error] throws that error as an [AudioError].
+ */
+internal suspend fun Player.playToEnd() {
+    start()
+    val end = stateFlow.first {
+        it is AudioPlaybackSession.State.Finished || it is AudioPlaybackSession.State.Error
+    }
+    if (end is AudioPlaybackSession.State.Error) throw AudioError.from(end.error)
+}

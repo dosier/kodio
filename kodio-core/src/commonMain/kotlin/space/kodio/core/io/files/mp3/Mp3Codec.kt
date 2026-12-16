@@ -2,10 +2,13 @@ package space.kodio.core.io.files.mp3
 
 import kotlinx.io.Sink
 import kotlinx.io.Source
+import space.kodio.core.AudioFormat
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileCodec
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileWriteError
+import space.kodio.core.io.files.DecodedPcm
+import space.kodio.core.io.files.StreamingPcmDecoder
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.mp3.Mp3Constants.FRAME_HEADER_BYTES
 import space.kodio.core.io.files.mp3.Mp3Constants.MAGIC_PROBE_SCAN_BYTES
@@ -35,7 +38,11 @@ internal object Mp3Codec : AudioFileCodec {
 
     override fun readMetadataBytes(bytes: ByteArray): AudioFileMetadata = readMp3MetadataBytes(bytes)
 
-    override fun decode(source: Source): AudioSource = readMp3(source)
+    override fun decodeBytes(bytes: ByteArray): DecodedPcm = decodeMp3ToPcm(bytes)
+
+    /** Streams files whose Xing/VBRI header gives the length; see [openMp3Stream]. */
+    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder? =
+        openMp3Stream(source, chunkBytes, inputBytes)
 
     override fun encode(from: AudioSource, to: Sink) {
         throw AudioFileWriteError.UnsupportedFormat("MP3 encoding is not supported")
