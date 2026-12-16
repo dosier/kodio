@@ -2,13 +2,15 @@ package space.kodio.core.io.files.flac
 
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
 import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
 
 /**
- * Crafted false syncs must not cost a full frame body each (JVM only: a wall-clock bound, with a
+ * Crafted false syncs, and crafted frames that fail to decode, must not cost a full frame body each (JVM only: a wall-clock bound, with a
  * wide margin, is the observable symptom).
  */
 class FlacFalseSyncBudgetTest {
@@ -33,6 +35,36 @@ class FlacFalseSyncBudgetTest {
 
         val (pcm, took) = measureTimedValue { FlacDecoder.decode(bytes).pcmBytes() }
         assertContentEquals(clean, pcm)
+        assertTrue(took < 5.seconds, "whole-array decode took $took")
+    }
+
+    /**
+     * Packed 8-byte units that each pass CRC-8 and are next in sequence (4096-sample stereo
+     * frames numbered from 128), so each is concealed through a trusted header. Each one's first
+     * subframe is VERBATIM, which reads 8 KiB past all later units; its second subframe header
+     * then lands on a 0x10 byte (FIXED order 0, Rice), and a residual of zero bytes reads unary
+     * codes up to the end of the data. Without a budget on failed trusted decodes, every unit
+     * reads the whole zero tail: about 1000 x 48 MiB.
+     */
+    @Test
+    fun packedTrustedHeadersThatFailAreReadWithinABudget() {
+        val units = 1000
+        val unitBytes = 8
+        val header = FlacFixtures.tinyHeader()
+        val tail = 48 shl 20
+        val bytes = header.copyOf(header.size + units * unitBytes + 2 * 4096 + units * unitBytes + tail)
+        for (k in 0 until units) {
+            val frameHeader = byteArrayOf(0xFF.toByte(), 0xF8.toByte(), 0xC0.toByte(), 0x10) + FlacFixtures.codedNumber(128 + k)
+            val unit = frameHeader + byteArrayOf(crc8(frameHeader, 0, frameHeader.size).toByte(), 0x02)
+            check(unit.size == unitBytes)
+            unit.copyInto(bytes, header.size + k * unitBytes)
+            // Second subframe header: right after this unit's 8 KiB VERBATIM first subframe.
+            bytes[header.size + k * unitBytes + unitBytes + 2 * 4096] = 0x10
+        }
+
+        val took = measureTime {
+            assertFailsWith<FlacFormatException> { FlacDecoder.decode(bytes) }
+        }
         assertTrue(took < 5.seconds, "whole-array decode took $took")
     }
 }

@@ -46,17 +46,17 @@ internal object FlacDecoder {
      */
     private const val MAX_CONCEALED_LEAD = MAX_CONCEALED_GAP
 
+    /** Read budget of failed frame decodes before any input is passed; see [failedReadAllowance]. */
+    private const val FAILED_READ_ALLOWANCE = 4L shl 20
+
+    /** Read budget of failed frame decodes per input byte passed; see [failedReadAllowance]. */
+    private const val FAILED_READ_PER_BYTE = 4L
+
     /**
-     * Read budget of failed decodes of untrusted headers (out of sequence or in another format)
-     * before any input is passed; see [untrustedReadAllowance].
+     * Most bytes one frame decode may read (the largest valid frame, 8 channels of 65535 VERBATIM
+     * 33-bit samples, is about 2.2 MB); see [failedReadAllowance].
      */
-    private const val UNTRUSTED_READ_ALLOWANCE = 4L shl 20
-
-    /** Read budget of failed untrusted headers per input byte passed; see [untrustedReadAllowance]. */
-    private const val UNTRUSTED_READ_PER_BYTE = 4L
-
-    /** Most bytes one failed untrusted decode may read; see [untrustedReadAllowance]. */
-    private const val MAX_UNTRUSTED_READ = 4 shl 20
+    private const val MAX_FRAME_READ = 4 shl 20
 
     /**
      * Target size of one output chunk (the chunks an [space.kodio.core.AudioRecording] keeps); see
@@ -101,10 +101,9 @@ internal object FlacDecoder {
      * Damage policy (like libFLAC's decode-through-errors): a frame whose header passes CRC-8 but
      * whose subframes or CRC-16 fail is replaced by silence of the same length, so timing is kept.
      * Bytes that are not a valid frame header are skipped. STREAMINFO's total sample count is not
-     * trusted: every frame is decoded and a mismatch is only logged. A header that passes CRC-8 but
-     * is out of sequence or in another format is decoded within a read budget proportional to the
-     * input passed so far, so crafted false syncs cannot make the work grow with their count times
-     * the largest frame.
+     * trusted: every frame is decoded and a mismatch is only logged. Frames that fail to decode share
+     * a read budget proportional to the input passed so far, so crafted false syncs or runs of
+     * crafted in-sequence headers cannot make the work grow with their count times the file size.
      *
      * @throws FlacFormatException if no frame decodes, or more than half of the output is concealed.
      *   Decoding also stops as soon as concealed silence exceeds the decoded audio by more than
@@ -156,8 +155,8 @@ internal object FlacDecoder {
 
         var concealedSamples = 0L
 
-        // Bytes read by failed decodes of untrusted headers; see [untrustedReadAllowance].
-        var untrustedBytesRead = 0L
+        // Bytes read by failed frame decodes; see [failedReadAllowance].
+        var failedBytesRead = 0L
 
         fun conceal(samples: Long) {
             val realSamples = decodedSamples - concealedSamples
@@ -206,23 +205,23 @@ internal object FlacDecoder {
 
             // A header that passes CRC-8 but is out of sequence or in another format may be a false
             // sync. It is still decoded (it may be the next real frame after lost ones, or a format
-            // change), but within a read budget: otherwise packed crafted headers could each make the
-            // decoder read a 65535-sample body, for minutes of CPU on a small file.
+            // change), but within the read budget of failed decodes: otherwise packed crafted headers
+            // could each make the decoder read a 65535-sample body, for minutes of CPU on a small
+            // file. An in-sequence header may also read a whole VERBATIM frame, so a real frame is
+            // read in full even when the budget is spent, but a crafted run of them cannot each
+            // read the rest of the file.
             val trusted = number == expectedNumber && sameFormat
-            val end = if (trusted) {
-                bytes.size
-            } else {
-                val maxRead = untrustedReadAllowance(pos - header.firstFrameOffset, untrustedBytesRead)
-                if (bytes.size - pos > maxRead) pos + maxRead else bytes.size
-            }
+            val allowance = failedReadAllowance(pos - header.firstFrameOffset, failedBytesRead)
+            val maxRead = if (trusted) maxOf(allowance, frameHeader.verbatimBytes) else allowance
+            val end = if (bytes.size - pos > maxRead) pos + maxRead else bytes.size
             val reader = FlacBitReader(bytes, frameHeader.bodyOffset, end)
             val frame = try {
                 decodeFrame(bytes, reader, frameHeader, channelBuffers, lpcCoefficients)
             } catch (e: FlacFormatException) {
+                failedBytesRead += minOf(reader.bytePos, end) - pos
                 if (!trusted) {
                     // The header passed CRC-8 by chance (a false sync inside frame data), or the
                     // frame is out of place. Either way it says nothing reliable: skip it.
-                    untrustedBytesRead += minOf(reader.bytePos, end) - pos
                     lostSyncBytes++
                 } else {
                     logger.debug { "Concealing damaged FLAC frame at offset $pos: ${e.message}" }
@@ -234,7 +233,7 @@ internal object FlacDecoder {
                     lastWasConcealed = true
                     // A body cut off by the end of the data explains every byte up to it (a partial
                     // download); a body that broke earlier may hide a lost final frame after it.
-                    unexplainedFrom = if (e is FlacEndOfDataException) bytes.size else frameHeader.bodyOffset
+                    unexplainedFrom = if (e is FlacEndOfDataException && end == bytes.size) bytes.size else frameHeader.bodyOffset
                     // The header passed CRC-8 and is in sequence, so its block size is as good as a
                     // decoded frame's; without it a gap right after concealed frames would be lost.
                     if (!variable && nominalBlockSize == 0) nominalBlockSize = blockSize
@@ -360,14 +359,15 @@ internal object FlacDecoder {
     }
 
     /**
-     * Bytes a failed decode of an untrusted header may read: [UNTRUSTED_READ_ALLOWANCE], plus
-     * [UNTRUSTED_READ_PER_BYTE] per byte of the stream [passed] so far, minus what such decodes
-     * [alreadyRead]. This bounds their work to a small multiple of the input size. Real false
-     * syncs are rare (one in millions of bytes), so a valid or damaged file never runs out.
+     * Bytes the next frame decode may read: [FAILED_READ_ALLOWANCE], plus [FAILED_READ_PER_BYTE]
+     * per byte of the stream [passed] so far, minus what failed decodes [alreadyRead], at most
+     * [MAX_FRAME_READ]. This bounds the work of failed decodes to a small multiple of the input
+     * size. Real false syncs are rare (one in millions of bytes) and a damaged real frame reads
+     * about its own size, so a valid or damaged file never runs out.
      */
-    private fun untrustedReadAllowance(passed: Int, alreadyRead: Long): Int {
-        val allowance = UNTRUSTED_READ_ALLOWANCE + UNTRUSTED_READ_PER_BYTE * passed - alreadyRead
-        return allowance.coerceIn(0L, MAX_UNTRUSTED_READ.toLong()).toInt()
+    private fun failedReadAllowance(passed: Int, alreadyRead: Long): Int {
+        val allowance = FAILED_READ_ALLOWANCE + FAILED_READ_PER_BYTE * passed - alreadyRead
+        return allowance.coerceIn(0L, MAX_FRAME_READ.toLong()).toInt()
     }
 
     /**
@@ -444,7 +444,19 @@ internal object FlacDecoder {
         val channelCount: Int,
         val bitsPerSample: Int,
         val sampleRate: Int,
-    )
+    ) {
+        /**
+         * Size of this frame with every subframe VERBATIM, the most a real frame needs (encoders
+         * fall back to VERBATIM when compression does not pay): the header, then per channel a
+         * subframe header, a wasted-bits count and [blockSize] samples of up to [bitsPerSample] + 1
+         * bits (a side channel), then CRC-16.
+         */
+        val verbatimBytes: Int
+            get() {
+                val bitsPerChannel = 8 + bitsPerSample + (bitsPerSample + 1).toLong() * blockSize
+                return (bodyOffset - start) + ((channelCount * bitsPerChannel + 7) / 8).toInt() + 2
+            }
+    }
 
     /**
      * Parses the frame header at [start], or returns null if it is not a valid header: truncated,
