@@ -74,8 +74,9 @@ internal fun readFlacMetadataBytes(bytes: ByteArray): AudioFileMetadata {
         null
     }
     val audioBytes = (bytes.size - header.firstFrameOffset).toLong()
+    // Null when STREAMINFO under-reports the length so much that the rate does not fit an Int.
     val bitrate = if (info.totalSamples > 0 && audioBytes > 0) {
-        (audioBytes * 8L * info.sampleRate / info.totalSamples).toInt()
+        (audioBytes * 8L * info.sampleRate / info.totalSamples).takeIf { it <= Int.MAX_VALUE }?.toInt()
     } else {
         null
     }

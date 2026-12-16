@@ -59,6 +59,15 @@ class FlacCodecTest {
     }
 
     @Test
+    fun bitrateBeyondIntRangeIsDropped() {
+        // STREAMINFO under-reports the length (1 sample for 40 KB of audio): 2.6 Gbit/s does not fit an Int.
+        val bytes = tinyFlac() + ByteArray(40_000)
+        FlacFixtures.setTotalSamples(bytes, 1)
+        val encoding = AudioFileReader.readMetadata(bytes).encoding as AudioEncodingInfo.Compressed.Flac
+        assertEquals(null, encoding.bitrate)
+    }
+
+    @Test
     fun corruptFrameCrcIsRejected() {
         val bytes = tinyFlac()
         bytes[bytes.size - 20] = (bytes[bytes.size - 20].toInt() xor 0x55).toByte()
