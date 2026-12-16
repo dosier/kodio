@@ -519,7 +519,9 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         val job = ingestJob
         if (transport === controller && job != null) {
             job.cancelAndJoin()
-            if (ingestJob === job) ingestJob = null
+            // The join can wait on a slow producer: a stop()/load()/play() meanwhile
+            // owns the state now.
+            if (!isCurrentGeneration(epoch)) return
             if (!controller.isIngestComplete) controller.markIngestFailed(error)
         }
         _state.value = State.Error(error)

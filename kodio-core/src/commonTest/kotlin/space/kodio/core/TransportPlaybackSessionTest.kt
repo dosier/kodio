@@ -4,6 +4,9 @@ package space.kodio.core
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -648,6 +651,38 @@ class TransportPlaybackSessionTest {
         session.release()
     }
 
+    /**
+     * Regression: a device failure in play() waits for the producer to stop; a stop()
+     * meanwhile was overwritten with State.Error once the producer finished.
+     */
+    @Test
+    fun finiteOverCap_failedPlayWaitingForProducer_doesNotOverrideStop() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val cancelling = CompletableDeferred<Unit>()
+        val producerMayFinish = CompletableDeferred<Unit>()
+        val slowToCancel = longFlow().onCompletion {
+            if (it is kotlin.coroutines.cancellation.CancellationException) {
+                cancelling.complete(Unit)
+                withContext(NonCancellable) { producerMayFinish.await() } // e.g. a blocking read
+            }
+        }
+        session.holdFeed.value = true
+        session.load(AudioFlow(format, slowToCancel, knownByteCount = longPcm.size.toLong()))
+        session.play()
+        session.awaitIngestWaitingForSpace()
+        session.pause()
+
+        session.deviceReadyFailure = IllegalStateException("output route gone")
+        val failingPlay = launch { session.play() } // continues the paused generation
+        withTimeout(2_000) { cancelling.await() }
+        session.stop()
+        producerMayFinish.complete(Unit)
+        withTimeout(2_000) { failingPlay.join() }
+
+        assertIs<AudioPlaybackSession.State.Idle>(session.state.value)
+        session.release()
+    }
+
     /** Regression: load() of another flow left the old backpressured ingest suspended. */
     @Test
     fun finiteOverCap_loadWhileIngestWaits_cancelsProducer() = runRealTimeTest {
@@ -717,6 +752,15 @@ private class FakeTransportSession(
     /** When set, device writes throw it (simulates a lost output route). */
     @kotlin.concurrent.Volatile
     var writeFailure: Throwable? = null
+
+    /** When set, re-opening the device for a retained buffer throws it. */
+    @kotlin.concurrent.Volatile
+    var deviceReadyFailure: Throwable? = null
+
+    override suspend fun ensureDeviceReadyForTransport(format: AudioFormat): AudioFormat {
+        deviceReadyFailure?.let { throw it }
+        return format
+    }
 
     /** When set, closing the device throws it. */
     @kotlin.concurrent.Volatile
