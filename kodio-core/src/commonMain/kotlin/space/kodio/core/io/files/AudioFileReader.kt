@@ -69,7 +69,8 @@ class AudioFileReader(
      * cancelled. Chunks are about 100 ms of audio each, and the collector owns them.
      *
      * [AudioFlow.knownByteCount] is the PCM length the header announces, or null if it does
-     * not say. The flow never emits more: a file that decodes to more fails (after the announced
+     * not say. For WAV, AIFF and AU it is exactly the whole sample frames the file holds, also
+     * when the header gives no length or one past the end of the file. The flow never emits more: a file that decodes to more fails (after the announced
      * part), unless the excess is small (a stray frame), which is dropped. A damaged or cut file
      * can decode to less.
      *
@@ -86,8 +87,7 @@ class AudioFileReader(
      * **Long files:** the player's transport buffer holds at most `PlaybackBufferConfig.maxBytes`
      * (64 MB) or `maxDuration` (60 s) of PCM by default, and does not yet make the decoder wait
      * while it is full. Until that is fixed in the playback transport, a streamed file whose PCM
-     * exceeds 64 MB (or, when the header does not give the length, 60 s) plays only its last
-     * part.
+     * exceeds 64 MB (or, when no length is known, 60 s) plays only its last part.
      *
      * @throws AudioFileReadError.InvalidFile if the file is not a valid audio file.
      * @throws AudioFileReadError.UnsupportedFormat if the audio encoding is not supported.

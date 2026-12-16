@@ -18,8 +18,9 @@ private val logger = namedLogger("PcmPassThrough")
  * @param bigEndianSampleBytes the sample width to byte-swap from big-endian, or 0 if the data is
  *   already little-endian (as [format] says).
  * @param dataOffset bytes of [source] before the sample data (the header), and [inputBytes] the
- *   size of the whole input if known: a [dataBytes] that runs past the input is not published as
- *   [expectedByteCount].
+ *   size of the whole input if known. With [inputBytes], [expectedByteCount] is exactly what the
+ *   stream emits, also when [dataBytes] is unknown or runs past the input (a cut file); without
+ *   it, [expectedByteCount] is [dataBytes] (null if unknown), and a cut source ends short of it.
  */
 internal class PcmPassThroughStream(
     private val source: Source,
@@ -39,12 +40,17 @@ internal class PcmPassThroughStream(
     private var produced = 0L
 
     override val expectedByteCount: Long? = when {
-        wholeFrameBytes == null -> null
-        inputBytes != null && dataOffset + wholeFrameBytes > inputBytes -> {
-            logger.debug { "$label header announces $dataBytes data bytes, the input holds ${inputBytes - dataOffset}" }
-            null
+        inputBytes == null -> wholeFrameBytes
+        else -> {
+            // The stream reads to the header's length or the end of the input, whichever comes
+            // first, and drops a trailing partial frame: that length is known now. Publishing it
+            // (rather than null for an unknown or cut length) lets players buffer the whole file.
+            val inputDataBytes = (inputBytes - dataOffset).coerceAtLeast(0L)
+            if (dataBytes != null && dataBytes > inputDataBytes) {
+                logger.debug { "$label header announces $dataBytes data bytes, the input holds $inputDataBytes" }
+            }
+            minOf(dataBytes ?: Long.MAX_VALUE, inputDataBytes) / frameBytes * frameBytes
         }
-        else -> wholeFrameBytes
     }
 
     override fun nextChunk(): ByteArray? {

@@ -191,7 +191,10 @@ class PcmFileStreamTest {
                 writeByte(7) // a partial frame at the end is dropped
             }
             val flow = assertStreamsLikeRead(bytes, "a.wav", expectedPcm = pcm)
-            assertNull(flow.knownByteCount, "data size $size")
+            // The input size gives the exact length, so players can hold the whole file.
+            assertEquals(pcm.size.toLong(), flow.knownByteCount, "data size $size")
+            // A Source has no known size, and neither has the header.
+            assertNull(AudioFileReader.stream(Buffer().apply { write(bytes) }, "a.wav").knownByteCount, "data size $size")
         }
         // A completed header that says 0 bytes means no audio.
         val empty = wav { chunk("fmt ", fmt16()); chunk("data", ByteArray(0)); chunk("JUNK", pcm) }
@@ -211,9 +214,9 @@ class PcmFileStreamTest {
             val cut = whole.copyOf(headerBytes + 1001)
             val read = AudioFileReader.read(cut, name)
             assertEquals(1000, read.sizeInBytes.toInt(), name)
-            // With the input size known, the header's length is not published.
+            // With the input size known, the length published is what the cut file holds.
             val flow = assertStreamsLikeRead(cut, name)
-            assertNull(flow.knownByteCount, name)
+            assertEquals(1000L, flow.knownByteCount, name)
             // A Source has no known size: the header's length is published, and the flow ends short of it.
             val fromSource = AudioFileReader.stream(Buffer().apply { write(cut) }, name)
             assertEquals(pcm.size.toLong(), fromSource.knownByteCount, name)
@@ -286,7 +289,8 @@ class PcmFileStreamTest {
         // Data size field: 0xFFFFFFFF.
         for (i in 8 until 12) bytes[i] = -1
         val flow = assertStreamsLikeRead(bytes + byteArrayOf(1), "a.au", expectedPcm = pcm)
-        assertNull(flow.knownByteCount)
+        assertEquals(pcm.size.toLong(), flow.knownByteCount)
+        assertNull(AudioFileReader.stream(Buffer().apply { write(bytes) }, "a.au").knownByteCount)
     }
 
     /** A source that records whether it was closed. */
