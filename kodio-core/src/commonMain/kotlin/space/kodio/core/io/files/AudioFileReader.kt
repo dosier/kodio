@@ -16,7 +16,6 @@ import kotlinx.io.readByteArray
 import space.kodio.core.AudioFlow
 import space.kodio.core.AudioFormat
 import space.kodio.core.AudioRecording
-import space.kodio.core.io.files.flac.FlacDecoder
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 
 /**
@@ -159,12 +158,12 @@ class AudioFileReader(
             metadataFromBytes(bytes, fileName, explicit = null)
 
         /** Chunk size of [read] results, as for whole-array decodes. */
-        private val recordingChunkBytes: (AudioFormat) -> Int = { RECORDING_CHUNK_BYTES }
+        private val recordingChunkBytes: (AudioFormat) -> Int = { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }
 
         /** Chunk size of streamed flows: about 100 ms (the decoder keeps chunks frame-aligned). */
         internal val streamChunkBytes: (AudioFormat) -> Int = { format ->
             (format.bytesPerFrame.toLong() * format.sampleRate / 10)
-                .coerceIn(MIN_STREAM_CHUNK_BYTES.toLong(), RECORDING_CHUNK_BYTES.toLong()).toInt()
+                .coerceIn(MIN_STREAM_CHUNK_BYTES.toLong(), ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES.toLong()).toInt()
         }
 
         internal fun readBytes(path: Path, fileSystem: FileSystem): AudioRecording = readErrors {
@@ -373,7 +372,6 @@ class AudioFileReader(
             throw AudioFileReadError.IO(e)
         }
 
-        private const val RECORDING_CHUNK_BYTES = FlacDecoder.DEFAULT_CHUNK_BYTES
         private const val MIN_STREAM_CHUNK_BYTES = 16 shl 10
         private const val STREAM_READ_AHEAD_CHUNKS = 4
     }

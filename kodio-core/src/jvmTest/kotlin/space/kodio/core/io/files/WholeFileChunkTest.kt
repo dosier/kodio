@@ -29,9 +29,19 @@ class WholeFileChunkTest {
     /** About [frames] x 16 KB of PCM in 4096-sample stereo 16-bit VERBATIM frames. */
     private fun verbatimFlac(frames: Int): ByteArray = FlacFixtures.verbatimStream(frames)
 
+    private fun mp3Vector(): ByteArray =
+        javaClass.classLoader.getResourceAsStream("mp3-vectors/l3-he_44khz.bit")!!.use { it.readBytes() }
+
     @Test
     fun flacReadKeepsChunksBelowHumongousSize() {
         assertNoHumongousChunks(AudioFileReader.read(verbatimFlac(128), "a.flac"), "FLAC")
+    }
+
+    @Test
+    fun mp3ReadKeepsChunksBelowHumongousSize() {
+        // Two joined copies: about 1.8 MB of PCM.
+        val vector = mp3Vector()
+        assertNoHumongousChunks(AudioFileReader.read(vector + vector, "a.mp3"), "MP3")
     }
 
     @Test

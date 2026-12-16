@@ -16,6 +16,7 @@ import space.kodio.core.SampleLayout
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
+import space.kodio.core.io.files.ChunkedPcmWriter
 import space.kodio.core.io.files.DecodedPcm
 import space.kodio.core.io.files.StreamingPcmDecoder
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
@@ -127,7 +128,7 @@ private class Mp3PcmStream(
 }
 
 /** Target chunk size of whole-file decodes. */
-private const val WHOLE_CHUNK_BYTES = 1 shl 20
+private const val WHOLE_CHUNK_BYTES = ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES
 
 private fun pcmFormat(sampleRate: Int, channels: Int) = AudioFormat(
     sampleRate = sampleRate,
