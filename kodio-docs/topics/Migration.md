@@ -12,6 +12,14 @@ Guide for upgrading between Kodio versions.
   Exhaustive `when` expressions over `AudioFileFormat` or
   `AudioEncodingInfo.Compressed` need a branch for them, or an `else`.
 
+### Playback {id="0-4-0-playback"}
+
+- `recording.play()`, `Kodio.play(recording)` and `Kodio.play(audioFlow)` now throw an
+  `AudioError` when playback ends in `State.Error` (a device failure, or a streamed file
+  that turns out to be damaged); they used to return normally. Catch `AudioError` around
+  them if you relied on that. `Player.awaitComplete()` and the lambda form of
+  `Kodio.play(recording) { ... }` still return however playback ends.
+
 ## 0.2.x to 0.3.0 {id="0-2-x-to-0-3-0"}
 
 No source changes are required; these are behavior changes to be aware of.

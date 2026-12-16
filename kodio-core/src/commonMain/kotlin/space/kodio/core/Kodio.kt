@@ -260,6 +260,9 @@ object Kodio {
 
     /**
      * Plays an [AudioRecording] to completion.
+     *
+     * Unlike `Kodio.play(recording) { it.start(); it.awaitComplete() }`, which returns however
+     * playback ends, this throws if the player ends in [AudioPlaybackSession.State.Error].
      * 
      * @param recording The audio to play
      * @param device Optional specific output device
@@ -303,7 +306,7 @@ object Kodio {
     }
 
     /**
-     * Plays an [AudioFlow] to completion (legacy compatibility).
+     * Plays an [AudioFlow], such as a file streamed with `AudioFileReader.stream()`, to completion.
      *
      * A flow that fails while it is played (for example a file from `AudioFileReader.stream()`
      * that turns out to be damaged) is played up to the failure, then this throws.

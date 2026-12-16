@@ -120,7 +120,7 @@ val recording = AudioRecording.fromSource(source, fileName = "upload.mp3")
 
 ## Streaming for playback {id="streaming"}
 
-`fromFile()` and the other loaders decode the whole file into memory before you can play it: about 10 MB per minute of CD-quality audio, and some seconds of decoding for an album-length FLAC. To play a long file, stream it instead. `AudioFileReader.stream()` returns an `AudioFlow` that decodes the file chunk by chunk (about 100 ms each) while the player consumes it:
+`fromFile()` and the other loaders decode the whole file into memory before you can play it: about 10 MB per minute of CD-quality audio, and some seconds of decoding for an album-length FLAC. To play a long file, stream it instead. `AudioFileReader.stream()` returns an `AudioFlow` that decodes the file chunk by chunk (about 100 ms each, at least 16 KiB) while the player consumes it:
 
 ```kotlin
 // From a file (JVM, macOS, iOS)
@@ -138,8 +138,8 @@ val once = AudioFileReader.stream(source, fileName = "upload.flac")
 ```
 
 - `stream()` reads only the header, so `audio.format` is known at once and a file that is not valid audio fails right there with an `AudioFileReadError`. Like `read()`, it blocks while doing so; call it off the main thread.
-- Decoding runs on a background dispatcher as the flow is collected. The path and byte-array flows are cold: each collection (for example play again after stop) decodes from the start, and the path flow reopens the file and closes it when the collection ends, fails or is cancelled. The `Source` flow owns its source, closes it the same way, and throws `IllegalStateException` if collected a second time.
-- `audio.knownByteCount` is the PCM length the header announces (the WAV `data`, AIFF `SSND` or AU data size, FLAC STREAMINFO, or the frame count of an MP3 Xing/LAME or VBRI header), or `null` if the header does not say. When the input size is known (a path or bytes), a WAV, AIFF or AU stream publishes exactly the whole frames it will emit, also when the header gives no length or one that runs past the end of the input (a cut file). The flow never emits more than that, because the player sizes its buffer by it: a file that decodes to more fails with `InvalidFile` after the announced part (an excess of at most one second, such as a stray extra frame, is dropped instead), an MP3 whose header is clearly stale, such as files joined with `cat`, is decoded whole like one without a header, and a FLAC whose STREAMINFO total is too small for its frames gets `null`. A damaged or cut file can decode to less.
+- Decoding runs on a background dispatcher as the flow is collected. The path and byte-array flows are cold: each collection (for example play again after stop) decodes from the start, and the path flow reopens the file and closes it when the collection ends, fails or is cancelled. The `Source` flow owns its source, closes it the same way, and throws `IllegalStateException` if collected a second time (except for an MP3 without a Xing/LAME or VBRI header, which `stream(source)` decodes whole). If you never collect it, close the source yourself.
+- `audio.knownByteCount` is the PCM length the header announces (the WAV `data`, AIFF `SSND` or AU data size, FLAC STREAMINFO, or the frame count of an MP3 Xing/LAME or VBRI header), or `null` if the header does not say. When the input size is known (a path or bytes), a WAV, AIFF or AU stream publishes exactly the whole frames it will emit, also when the header gives no length or one that runs past the end of the input (a cut file). The flow never emits more than that, because the player sizes its buffer by it: a file that decodes to more fails with `InvalidFile` after the announced part (an excess of at most one second, such as a stray extra frame, is dropped instead), and, again only when the input size is known, an MP3 whose header is clearly stale, such as files joined with `cat`, is decoded whole like one without a header, and a FLAC whose STREAMINFO total is too small for its frames gets `null`. From a `Source`, such files stream their announced part and then fail with `InvalidFile` (unless the excess is at most one second); use `read()` for them. A damaged or cut file can decode to less.
 - Damaged frames are concealed exactly as in `read()`. Errors (a format change mid-stream, a file that is mostly damaged) are thrown from the flow after the audio before them; a player then plays that audio and ends in `State.Error`, and `Kodio.play(audio)` throws an `AudioError` (with the decode error as its cause) once that audio has played.
 - Every supported format streams natively: WAV, AIFF and AU pass their samples through chunk by chunk, FLAC decodes frame by frame, and so does MP3 with a Xing/LAME or VBRI header (most encoders write one). Only an MP3 without such a header is decoded whole by `stream()`, and the flow then emits the result.
 
@@ -147,7 +147,7 @@ val once = AudioFileReader.stream(source, fileName = "upload.flac")
 >
 {style="warning"}
 
-`AudioFileReader(path).read()` also decodes FLAC, and MP3 with a Xing/LAME or VBRI header, straight from the file, so it holds only the decoded PCM in memory, not the file as well.
+`AudioFileReader(path).read()` also decodes every format except MP3 without a Xing/LAME or VBRI header straight from the file, so it holds only the decoded PCM in memory, not the file as well.
 
 ## Metadata {id="metadata"}
 

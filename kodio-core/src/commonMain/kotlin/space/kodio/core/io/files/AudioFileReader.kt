@@ -69,7 +69,8 @@ class AudioFileReader(
      * thread), so [AudioFlow.format] is known at once and a file that is not valid audio fails
      * here. The flow is cold: each collection opens the file again, decodes it from the start on
      * a background dispatcher, and closes the file when the collection completes, fails or is
-     * cancelled. Chunks are about 100 ms of audio each, and the collector owns them.
+     * cancelled. Chunks are about 100 ms of audio each, but at least 16 KiB, so low-rate or mono
+     * files get longer ones; the collector owns them.
      *
      * [AudioFlow.knownByteCount] is the PCM length the header announces, or null if it does
      * not say. For WAV, AIFF and AU it is exactly the whole sample frames the file holds, also
@@ -143,9 +144,17 @@ class AudioFileReader(
         /**
          * Streams an audio file from [source] (for example an Android `ContentResolver` stream):
          * like [AudioFileReader.stream], but the flow can be collected only once, because a
-         * [Source] cannot be rewound; a second collection throws [IllegalStateException]. For a
-         * player that may restart (stop, then play again), prefer [AudioFileReader.stream] or
-         * [stream] with bytes.
+         * [Source] cannot be rewound; a second collection throws [IllegalStateException]. (An MP3
+         * without a Xing/LAME or VBRI header is decoded whole by this call, so its flow can be
+         * collected again.) For a player that may restart (stop, then play again), prefer
+         * [AudioFileReader.stream] or [stream] with bytes.
+         *
+         * A [Source] has no known size, so the checks that need one do not run:
+         * [AudioFlow.knownByteCount] is the length the header announces (null if it gives none),
+         * not the exact length a path or bytes give for WAV, AIFF and AU, and a cut file emits
+         * less than it announces. An MP3 whose Xing header is stale (files joined with `cat`)
+         * and a FLAC whose STREAMINFO total is too small stream their announced part, then fail
+         * with [AudioFileReadError.InvalidFile] (an excess of at most one second is dropped).
          *
          * This call reads the header from [source] and takes ownership of it: [source] is closed
          * when the collection completes, fails or is cancelled, or at once if this call fails or
@@ -169,7 +178,7 @@ class AudioFileReader(
         /** Chunk size of [read] results, as for whole-array decodes. */
         private val recordingChunkBytes: (AudioFormat) -> Int = { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }
 
-        /** Chunk size of streamed flows: about 100 ms (the decoder keeps chunks frame-aligned). */
+        /** Chunk size of streamed flows: about 100 ms, at least 16 KiB (the decoder keeps chunks frame-aligned). */
         internal val streamChunkBytes: (AudioFormat) -> Int = { format ->
             (format.bytesPerFrame.toLong() * format.sampleRate / 10)
                 .coerceIn(MIN_STREAM_CHUNK_BYTES.toLong(), ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES.toLong()).toInt()

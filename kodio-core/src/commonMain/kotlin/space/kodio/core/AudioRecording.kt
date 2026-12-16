@@ -158,6 +158,9 @@ class AudioRecording private constructor(
     /**
      * Plays back this recording using the default audio output device.
      * This is a convenience method that creates a playback session internally.
+     *
+     * @throws space.kodio.core.AudioError if playback fails, including when the player ends in
+     *   [AudioPlaybackSession.State.Error]
      */
     suspend fun play() {
         Kodio.play(this)

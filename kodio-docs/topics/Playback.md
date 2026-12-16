@@ -17,6 +17,8 @@ To play audio, call `play()` on a recording. This suspends until playback comple
 recording.play()
 ```
 
+If playback fails, for example because the output device goes away, `play()` throws an `AudioError`. `Kodio.play(recording)` and `Kodio.play(audioFlow)` do the same.
+
 ## Playback with controls {id="with-controls"}
 
 When you need to pause, resume, or monitor playback, use `Kodio.play()` with a lambda:
@@ -38,7 +40,7 @@ Kodio.play(recording) { player ->
 }
 ```
 
-The lambda receives a `Player` instance that gives you full control over playback.
+The lambda receives a `Player` instance that gives you full control over playback. `awaitComplete()` returns when playback ends, also when it ends in an error; check `player.stateFlow.value` for `AudioPlaybackSession.State.Error` if you need to know.
 
 ## Using Player directly {id="player"}
 
@@ -67,7 +69,7 @@ Kodio.play(AudioFileReader(Path("album.flac")).stream())
 
 A file that turns out to be damaged while it plays is played up to the damage, then `Kodio.play()` throws an `AudioError`. See [Streaming for playback](File-IO.md#streaming) for the details and a current limit on files above 64 MB of PCM.
 
-A player may collect the flow again, for example to play a long file again from the start. A flow from `AudioFileReader.stream(source)` reads a one-shot `Source` and can be collected only once, so playing it again fails with `State.Error`. For audio you may replay, stream a path (`AudioFileReader(path).stream()`) or bytes (`AudioFileReader.stream(bytes)`).
+A player may collect the flow again, for example to play a long file again from the start. A flow from `AudioFileReader.stream(source)` reads a one-shot `Source` and can be collected only once, so playing it again fails with `State.Error` (an MP3 without a Xing/LAME or VBRI header is the exception: `stream(source)` decodes it whole, and it can be replayed). For audio you may replay, stream a path (`AudioFileReader(path).stream()`) or bytes (`AudioFileReader.stream(bytes)`).
 
 ## Output device selection {id="device"}
 
@@ -134,7 +136,7 @@ Play if stopped/paused, pause if playing. Useful for single-button UIs.
 Release all resources. Called automatically when using <code>use {}</code>.
 </def>
 <def title="awaitComplete()">
-Suspend until playback finishes.
+Suspend until playback finishes or fails. Does not throw: check <code>stateFlow</code> for <code>State.Error</code>.
 </def>
 </deflist>
 
