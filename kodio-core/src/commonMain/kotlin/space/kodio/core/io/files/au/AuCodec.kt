@@ -6,11 +6,7 @@ import space.kodio.core.AudioFormat
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileCodec
 import space.kodio.core.io.files.AudioFileFormat
-import space.kodio.core.io.files.ChunkedPcmWriter
-import space.kodio.core.io.files.DecodedPcm
 import space.kodio.core.io.files.StreamingPcmDecoder
-import space.kodio.core.io.files.asUncopiedSource
-import space.kodio.core.io.files.readAllToDecodedPcm
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 
 internal object AuCodec : AudioFileCodec {
@@ -26,12 +22,6 @@ internal object AuCodec : AudioFileCodec {
             prefix[3] == 'd'.code.toByte()
 
     override fun readMetadata(source: Source): AudioFileMetadata = readAuMetadata(source)
-
-    override fun decode(source: Source): AudioSource = readAu(source)
-
-    override fun decodeBytes(bytes: ByteArray): DecodedPcm =
-        openAuStream(bytes.asUncopiedSource(), { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }, bytes.size.toLong())
-            .readAllToDecodedPcm()
 
     /** Streams the samples straight from the file; see [openAuStream]. */
     override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder =

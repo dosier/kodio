@@ -1,6 +1,5 @@
 package space.kodio.core.io.files.flac
 
-import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlinx.io.readByteArray
 import kotlin.time.Duration
@@ -11,7 +10,6 @@ import space.kodio.core.Endianness
 import space.kodio.core.IntBitDepth
 import space.kodio.core.SampleEncoding
 import space.kodio.core.SampleLayout
-import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.DecodedPcm
@@ -22,11 +20,6 @@ import space.kodio.core.io.files.metadata.vorbisCommentsToTags
 import space.kodio.core.util.namedLogger
 
 private val logger = namedLogger("AudioFlac")
-
-internal fun readFlac(source: Source): AudioSource {
-    val pcm = decodeFlacToPcm(source.readByteArray())
-    return AudioSource.of(pcm.format, Buffer().apply { pcm.chunks.forEach { write(it) } })
-}
 
 internal fun readFlacMetadata(source: Source): AudioFileMetadata = readFlacMetadataBytes(source.readByteArray())
 

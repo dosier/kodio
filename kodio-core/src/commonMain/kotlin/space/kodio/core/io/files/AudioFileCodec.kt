@@ -3,7 +3,6 @@ package space.kodio.core.io.files
 import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlinx.io.Sink
-import kotlinx.io.readByteArray
 import space.kodio.core.AudioFormat
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.aiff.AiffCodec
@@ -28,16 +27,15 @@ internal interface AudioFileCodec {
      */
     val hasExactMagic: Boolean get() = true
     fun readMetadata(source: Source): AudioFileMetadata
-    fun decode(source: Source): AudioSource
 
     /**
-     * Decodes a whole in-memory file to PCM. The default goes through [decode]; codecs that
-     * decode from a [ByteArray] anyway override it to skip the [Source] round trips.
+     * Decodes a whole in-memory file to PCM. The default reads [bytes] through [openStream];
+     * codecs that decode only whole, or from a [ByteArray] anyway, override it.
      */
-    fun decodeBytes(bytes: ByteArray): DecodedPcm {
-        val decoded = decode(Buffer().apply { write(bytes) })
-        return DecodedPcm(decoded.format, listOf(decoded.source.readByteArray()))
-    }
+    fun decodeBytes(bytes: ByteArray): DecodedPcm =
+        checkNotNull(openStream(bytes.asUncopiedSource(), { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }, bytes.size.toLong())) {
+            "$format does not stream: override decodeBytes"
+        }.readAllToDecodedPcm()
 
     /**
      * Reads the metadata of a whole in-memory file. The default goes through [readMetadata];
@@ -82,6 +80,20 @@ internal interface StreamingPcmDecoder {
      *   propagate as they are.
      */
     fun nextChunk(): ByteArray?
+}
+
+/** Decodes the rest of this stream into one [AudioSource]. */
+internal fun StreamingPcmDecoder.readAllToAudioSource(): AudioSource {
+    val pcm = Buffer()
+    while (true) pcm.write(nextChunk() ?: break)
+    return AudioSource.of(format, pcm)
+}
+
+/** Decodes the rest of this stream into the chunks it produces. */
+internal fun StreamingPcmDecoder.readAllToDecodedPcm(): DecodedPcm {
+    val chunks = ArrayList<ByteArray>()
+    while (true) chunks += nextChunk() ?: break
+    return DecodedPcm(format, chunks)
 }
 
 internal object AudioFileCodecs {

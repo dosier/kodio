@@ -1,6 +1,5 @@
 package space.kodio.core.io.files.mp3
 
-import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.Source
 import kotlinx.io.readByteArray
@@ -19,6 +18,7 @@ import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.ChunkedPcmWriter
 import space.kodio.core.io.files.DecodedPcm
 import space.kodio.core.io.files.StreamingPcmDecoder
+import space.kodio.core.io.files.readAllToAudioSource
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.mp3.id3.ID3V2_HEADER_SIZE
@@ -36,12 +36,8 @@ private val Pcm16Le = SampleEncoding.PcmInt(
 )
 
 /** Decodes the rest of [source] frame by frame, without holding the input whole. */
-internal fun readMp3(source: Source): AudioSource {
-    val stream = streamMp3(source, { WHOLE_CHUNK_BYTES }, expectedByteCount = null)
-    val pcm = Buffer()
-    while (true) pcm.write(stream.nextChunk() ?: break)
-    return AudioSource.of(stream.format, pcm)
-}
+internal fun readMp3(source: Source): AudioSource =
+    streamMp3(source, { WHOLE_CHUNK_BYTES }, expectedByteCount = null).readAllToAudioSource()
 
 /** Cold path: kotlinx-io [Source] → bytes for ID3 / Xing / frame-header metadata. */
 internal fun readMp3Metadata(source: Source): AudioFileMetadata {
@@ -69,7 +65,7 @@ internal fun decodeMp3ToPcm(bytes: ByteArray): DecodedPcm = mp3Errors {
  * decoded whole, which gives the length. So are files whose header is stale (see
  * [announcedPcmBytes]); [inputBytes] is the size of the whole file, if known.
  */
-internal fun openMp3Stream(source: Source, inputBytes: Long? = null, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder? {
+internal fun openMp3Stream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long? = null): StreamingPcmDecoder? {
     val expected = announcedPcmBytes(source.peek(), inputBytes) ?: return null
     return streamMp3(source, chunkBytes, expected)
 }

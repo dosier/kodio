@@ -184,7 +184,7 @@ class Mp3StreamDecoderTest {
         // LAME Info header: streams, and announces the decoded length.
         for (name in listOf("lame-stereo-vbr.mp3", "l3-nonstandard-sin1k0db_lame_vbrtag.bit")) {
             val bytes = resource(name)
-            val decoder = openMp3Stream(Buffer().apply { write(bytes) }) { 4096 }
+            val decoder = openMp3Stream(Buffer().apply { write(bytes) }, { 4096 })
             assertNotNull(decoder, name)
             val pcm = ArrayList<ByteArray>()
             while (true) pcm += decoder.nextChunk() ?: break
@@ -194,12 +194,12 @@ class Mp3StreamDecoderTest {
         // Also behind an ID3v2 tag larger than the probe.
         val tagged = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 2, 0, 0) +
             ByteArray(32768) + resource("lame-stereo-vbr.mp3")
-        assertNotNull(openMp3Stream(Buffer().apply { write(tagged) }) { 4096 }?.expectedByteCount)
+        assertNotNull(openMp3Stream(Buffer().apply { write(tagged) }, { 4096 })?.expectedByteCount)
 
         // No Xing/VBRI header: decoded whole, and the source is left unread.
         val plain = sine()
         val source = Buffer().apply { write(plain) }
-        assertNull(openMp3Stream(source) { 4096 })
+        assertNull(openMp3Stream(source, { 4096 }))
         assertEquals(plain.size.toLong(), source.size)
     }
 

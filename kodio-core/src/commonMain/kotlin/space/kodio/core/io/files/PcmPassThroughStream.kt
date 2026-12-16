@@ -1,9 +1,7 @@
 package space.kodio.core.io.files
 
-import kotlinx.io.Buffer
 import kotlinx.io.Source
 import space.kodio.core.AudioFormat
-import space.kodio.core.io.AudioSource
 import space.kodio.core.util.namedLogger
 
 private val logger = namedLogger("PcmPassThrough")
@@ -106,18 +104,4 @@ private fun ByteArray.swapSamplesInPlace(width: Int) {
         }
         i += width
     }
-}
-
-/** Decodes the rest of this stream into one [AudioSource]. */
-internal fun StreamingPcmDecoder.readAllToAudioSource(): AudioSource {
-    val pcm = Buffer()
-    while (true) pcm.write(nextChunk() ?: break)
-    return AudioSource.of(format, pcm)
-}
-
-/** Decodes the rest of this stream into the chunks it produces. */
-internal fun StreamingPcmDecoder.readAllToDecodedPcm(): DecodedPcm {
-    val chunks = ArrayList<ByteArray>()
-    while (true) chunks += nextChunk() ?: break
-    return DecodedPcm(format, chunks)
 }
