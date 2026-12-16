@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withTimeout
+import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.transport.AudioSink
 import space.kodio.core.transport.FakeAudioSink
 import space.kodio.core.transport.VirtualClock
@@ -20,6 +21,7 @@ import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -212,6 +214,38 @@ class TransportPlaybackSessionTest {
         assertEquals(decodeError.message, error.error.message)
         assertEquals(pcm.size, session.sink.writes.sumOf { it.bytes.size })
         session.release()
+    }
+
+    @Test
+    fun kodioPlay_flowFailingMidStream_throwsAfterPlayingDecodedPcm() = runRealTimeTest {
+        // Kodio.play(AudioFileReader(path).stream()) on a file damaged halfway: the audio before
+        // the damage plays, then the call throws instead of returning as if all went well.
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 6 }
+        val decodeError = AudioFileReadError.InvalidFile("FLAC stream is too damaged")
+        val flow = AudioFlow(
+            format,
+            flow {
+                emit(pcm)
+                throw decodeError
+            },
+            knownByteCount = pcm.size * 10L,
+        )
+        val thrown = assertFailsWith<AudioError> {
+            withTimeout(5_000) { Kodio.playAudioFlow(Player(session), flow) }
+        }
+        assertEquals(decodeError.message, thrown.cause?.message)
+        assertEquals(pcm.size, session.sink.writes.sumOf { it.bytes.size })
+    }
+
+    @Test
+    fun kodioPlay_completeFlow_returnsNormally() = runRealTimeTest {
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 6 }
+        withTimeout(5_000) {
+            Kodio.playAudioFlow(Player(session), AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+        }
+        assertEquals(pcm.size, session.sink.writes.sumOf { it.bytes.size })
     }
 
     @Test

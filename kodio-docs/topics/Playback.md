@@ -65,7 +65,7 @@ To play a file without decoding all of it first, stream it: `AudioFileReader.str
 Kodio.play(AudioFileReader(Path("album.flac")).stream())
 ```
 
-See [Streaming for playback](File-IO.md#streaming) for the details and a current limit on files above 64 MB of PCM.
+A file that turns out to be damaged while it plays is played up to the damage, then `Kodio.play()` throws an `AudioError`. See [Streaming for playback](File-IO.md#streaming) for the details and a current limit on files above 64 MB of PCM.
 
 ## Output device selection {id="device"}
 

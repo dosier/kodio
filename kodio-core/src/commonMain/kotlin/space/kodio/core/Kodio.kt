@@ -263,16 +263,14 @@ object Kodio {
      * 
      * @param recording The audio to play
      * @param device Optional specific output device
-     * @throws AudioError if playback fails
+     * @throws AudioError if playback fails, including when the player ends in
+     *   [AudioPlaybackSession.State.Error]
      */
     suspend fun play(
         recording: AudioRecording,
         device: AudioDevice.Output? = null
     ) {
-        play(recording, device) { player ->
-            player.start()
-            player.awaitComplete()
-        }
+        play(recording, device) { player -> player.playToEnd() }
     }
 
     /**
@@ -306,20 +304,27 @@ object Kodio {
 
     /**
      * Plays an [AudioFlow] to completion (legacy compatibility).
+     *
+     * A flow that fails while it is played (for example a file from `AudioFileReader.stream()`
+     * that turns out to be damaged) is played up to the failure, then this throws.
      * 
      * @param audioFlow The audio flow to play
      * @param device Optional specific output device
-     * @throws AudioError if playback fails
+     * @throws AudioError if playback fails, including when the flow fails mid-stream (the flow's
+     *   error is the cause of [AudioError.Unknown] unless it is an [AudioError] itself)
      */
     suspend fun play(
         audioFlow: AudioFlow,
         device: AudioDevice.Output? = null
     ) {
-        val player = player(device)
+        playAudioFlow(player(device), audioFlow)
+    }
+
+    /** [play] of an [AudioFlow] on a given [player], which it releases. */
+    internal suspend fun playAudioFlow(player: Player, audioFlow: AudioFlow) {
         try {
             player.loadAudioFlow(audioFlow)
-            player.start()
-            player.awaitComplete()
+            player.playToEnd()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
