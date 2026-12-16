@@ -150,10 +150,11 @@ private class WavHeader(
     val dataOffset: Long,
     val tags: AudioTags,
 ) {
+    /** Checks the encoding before the channels, as [toFileMetadata] does, so both report the same error. */
     fun audioFormat(): AudioFormat = AudioFormat(
         sampleRate = sampleRate,
-        channels = wavChannels(numChannels),
         encoding = wavEncoding(audioFormatCode, bitsPerSample),
+        channels = wavChannels(numChannels),
     )
 
     fun toFileMetadata(): AudioFileMetadata {
@@ -261,9 +262,6 @@ private fun scanWavHeader(from: Source, readTags: Boolean): WavHeader {
             "data" -> {
                 if (!fmtFound)
                     throw AudioFileReadError.InvalidFile("'data' chunk found before 'fmt ' chunk.")
-                // Validate the format before any sample is read.
-                wavEncoding(audioFormatCode, bitsPerSample)
-                wavChannels(numChannels)
                 val unknownSize = chunkSize == RIFF_SIZE_UNKNOWN ||
                     (chunkSize == 0L && (riffSize == 0L || riffSize == RIFF_SIZE_UNKNOWN))
                 return WavHeader(
