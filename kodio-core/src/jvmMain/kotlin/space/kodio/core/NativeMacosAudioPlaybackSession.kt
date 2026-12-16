@@ -95,12 +95,10 @@ internal class NativeMacosAudioPlaybackSession(
     }
 
     override suspend fun load(audioFlow: AudioFlow) {
+        // The new flow replaces the old generation: end its native stream so an
+        // ingest blocked in a backpressured append returns and releases its producer.
+        endGeneration()
         _audioFlowHolder.value = audioFlow
-        streamPrepared = false
-        ingestComplete = false
-        ingestFailure = null
-        _position.value = Duration.ZERO
-        _bufferedRange.value = BufferedRange.Empty
         _state.value = AudioPlaybackSession.State.Ready
         logger.info {
             "load(): deferred stream prepare format=${audioFlow.format} " +
@@ -212,6 +210,7 @@ internal class NativeMacosAudioPlaybackSession(
                         }
                     }
                 }
+                ensureActive() // a cancelled ingest must not end a newer stream
                 endNativeStream()
                 ingestComplete = true
                 val known = normalized.knownByteCount
@@ -355,6 +354,15 @@ internal class NativeMacosAudioPlaybackSession(
     }
 
     override fun stop() {
+        endGeneration()
+        _state.value = AudioPlaybackSession.State.Idle
+    }
+
+    /**
+     * Ends the current play generation and its native stream. The native stop
+     * cancels the ingest channel, which fails an append blocked on backpressure.
+     */
+    private fun endGeneration() {
         abandonPlay()
         completionJob?.cancel()
         completionJob = null
@@ -362,7 +370,6 @@ internal class NativeMacosAudioPlaybackSession(
         ingestJob = null
         stopPositionPolling()
         NativeMacosLib.macos_playback_session_stop.invokeExact(nativeMemSeq)
-        _state.value = AudioPlaybackSession.State.Idle
         streamPrepared = false
         ingestComplete = false
         ingestFailure = null
@@ -405,6 +412,10 @@ internal class NativeMacosAudioPlaybackSession(
     }
 
     private fun beginNativeStream(audioFlow: AudioFlow) {
+        // A new stream ends the previous one's ingest: it must never feed (or end)
+        // the new stream, nor pass for the new stream's ingest in play().
+        ingestJob?.cancel()
+        ingestJob = null
         val fmt = audioFlow.format
         logger.info {
             "begin_stream format=$fmt sampleRate=${fmt.sampleRate} channels=${fmt.channels} " +
