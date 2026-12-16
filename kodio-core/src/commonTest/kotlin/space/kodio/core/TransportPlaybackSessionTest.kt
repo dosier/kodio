@@ -717,6 +717,45 @@ class TransportPlaybackSessionTest {
         session.release()
     }
 
+    /**
+     * Regression: a resume() while a failed play() waits for the producer to stop
+     * fed the same controller, whose cancelled ingest was never marked failed, so the
+     * feed loop underran forever in Playing instead of ending.
+     */
+    @Test
+    fun finiteOverCap_resumeWhileFailedPlayWaitsForProducer_ends() = runRealTimeTest {
+        val session = FakeTransportSession(bufferConfig = overCapConfig)
+        val cancelling = CompletableDeferred<Unit>()
+        val producerMayFinish = CompletableDeferred<Unit>()
+        val slowToCancel = longFlow().onCompletion {
+            if (it is kotlin.coroutines.cancellation.CancellationException) {
+                cancelling.complete(Unit)
+                withContext(NonCancellable) { producerMayFinish.await() } // e.g. a blocking read
+            }
+        }
+        session.holdFeed.value = true
+        session.load(AudioFlow(format, slowToCancel, knownByteCount = longPcm.size.toLong()))
+        session.play()
+        session.awaitIngestWaitingForSpace()
+        session.pause()
+
+        session.deviceReadyFailure = IllegalStateException("output route gone")
+        val failingPlay = launch { session.play() } // continues the paused generation
+        withTimeout(2_000) { cancelling.await() }
+        session.deviceReadyFailure = null
+        session.resume()
+        producerMayFinish.complete(Unit)
+        withTimeout(2_000) { failingPlay.join() }
+        session.holdFeed.value = false
+
+        val terminal = withTimeout(10_000) {
+            session.state.first { it is AudioPlaybackSession.State.Error || it is AudioPlaybackSession.State.Finished }
+        }
+        val error = assertIs<AudioPlaybackSession.State.Error>(terminal)
+        assertEquals("output route gone", error.error.message)
+        session.release()
+    }
+
     /** Regression: load() of another flow left the old backpressured ingest suspended. */
     @Test
     fun finiteOverCap_loadWhileIngestWaits_cancelsProducer() = runRealTimeTest {
