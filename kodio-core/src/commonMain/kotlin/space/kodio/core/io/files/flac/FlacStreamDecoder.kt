@@ -81,7 +81,7 @@ internal class FlacStreamDecoder private constructor(
 
     private var eof = source == null
     private var finished = false
-    private var failed = false
+    private var failure: Throwable? = null // thrown once the PCM decoded before it is handed out
 
     // STREAMINFO block sizes are untrusted (IETF faulty/01 under-reports them); start there
     // and grow per frame. The frame header can describe at most 65535 samples.
@@ -119,9 +119,13 @@ internal class FlacStreamDecoder private constructor(
     /**
      * Returns the next chunk of PCM (whole sample frames, a fresh array the caller owns), or null
      * once the stream is fully decoded. Blocks while reading the [Source].
+     *
+     * On a decode or read error, the PCM decoded before it is returned first (the last chunk may
+     * be short); the error is thrown by the call after that, and by every later call.
      */
     fun nextChunk(): ByteArray? {
-        check(!failed) { "FLAC decoding already failed" }
+        out.poll()?.let { return it }
+        failure?.let { throw it }
         try {
             while (true) {
                 out.poll()?.let { return it }
@@ -132,8 +136,9 @@ internal class FlacStreamDecoder private constructor(
                 }
             }
         } catch (e: Throwable) {
-            failed = true
-            throw e
+            failure = e
+            out.finish()
+            return out.poll() ?: throw e
         }
     }
 

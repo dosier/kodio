@@ -7,7 +7,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
+import kotlin.test.assertContentEquals
 import kotlinx.io.Buffer
+import kotlinx.io.IOException
+import kotlinx.io.RawSource
+import kotlinx.io.buffered
 import kotlinx.io.readByteArray
 import space.kodio.core.Channels
 import space.kodio.core.IntBitDepth
@@ -88,6 +92,53 @@ class Mp3CodecTest {
     @Test
     fun detect_recognizesMp3Bytes() {
         assertEquals(AudioFileFormat.Mp3, AudioFileFormat.detect(fixtureMp3()))
+    }
+
+    /** Serves [bytes] up to [failAt], then fails as a broken connection or device would. */
+    private class FailingSource(private val bytes: ByteArray, private val failAt: Int) : RawSource {
+        private var pos = 0
+        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
+            if (pos >= failAt) throw IOException("read failed at $pos")
+            val n = minOf(byteCount, (failAt - pos).toLong()).toInt()
+            sink.write(bytes, pos, pos + n)
+            pos += n
+            return n.toLong()
+        }
+
+        override fun close() {}
+    }
+
+    private fun concat(chunks: List<ByteArray>): ByteArray {
+        val out = ByteArray(chunks.sumOf { it.size })
+        var p = 0
+        for (c in chunks) {
+            c.copyInto(out, p)
+            p += c.size
+        }
+        return out
+    }
+
+    @Test
+    fun streamReturnsPcmDecodedBeforeASourceError() {
+        // About 310 KB of MPEG frames (the fixture's audio frames, repeated), read through the
+        // smallest window; the read fails three quarters in, inside a 1 MiB chunk. The PCM decoded
+        // before the error must come out first, then the error, which every later call throws again.
+        val fixture = fixtureMp3()
+        val audio = fixture.copyOfRange(208, fixture.size) // after the 208-byte Info frame
+        val bytes = ByteArray(audio.size * 300).also { out -> repeat(300) { audio.copyInto(out, it * audio.size) } }
+        val chunkBytes = { _: Int, _: Int -> 1 shl 20 }
+        val clean = Mp3StreamDecoder.of(bytes, chunkBytes).let { d -> concat(generateSequence { d.nextChunk() }.toList()) }
+        val source = FailingSource(bytes, failAt = bytes.size / 4 * 3).buffered()
+        val decoder = Mp3StreamDecoder.open(source, chunkBytes, windowBytes = 1)
+        val chunks = ArrayList<ByteArray>()
+        val error = assertFailsWith<IOException> { while (true) chunks += decoder.nextChunk() ?: break }
+        val pcm = concat(chunks)
+        // The window reads ahead, so less than three quarters of the audio is decoded by then.
+        assertTrue(pcm.size > clean.size / 8, "${pcm.size} of ${clean.size} bytes before the error")
+        // The last chunk is the partial one that was pending when the read failed.
+        assertTrue(chunks.last().size < 1 shl 20, "last chunk ${chunks.last().size} bytes")
+        assertContentEquals(clean.copyOf(pcm.size), pcm)
+        assertEquals(error, assertFailsWith<IOException> { decoder.nextChunk() })
     }
 
     @Test

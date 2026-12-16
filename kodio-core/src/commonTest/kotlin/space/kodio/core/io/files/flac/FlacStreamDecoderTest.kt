@@ -5,6 +5,10 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlinx.io.Buffer
+import kotlinx.io.IOException
+import kotlinx.io.RawSource
+import kotlinx.io.buffered
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.asUncopiedSource
 import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
@@ -153,6 +157,91 @@ class FlacStreamDecoderTest {
             assertEquals(whole.damage.lostSyncBytes, streamed.damage.lostSyncBytes)
             assertEquals(FlacStreamDecoder.MAX_FRAME_BYTES, streamed.window)
         }
+    }
+
+    /** Chunks [decoder] returns before it throws, and what it throws (null if it ends normally). */
+    private fun drainUntilError(decoder: FlacStreamDecoder): Pair<ByteArray, Throwable?> {
+        val chunks = ArrayList<ByteArray>()
+        val error = try {
+            while (true) chunks += decoder.nextChunk() ?: break
+            null
+        } catch (e: Throwable) {
+            e
+        }
+        val pcm = ByteArray(chunks.sumOf { it.size })
+        var p = 0
+        for (c in chunks) {
+            c.copyInto(pcm, p)
+            p += c.size
+        }
+        return pcm to error
+    }
+
+    @Test
+    fun pcmBeforeAMidChunkErrorIsReturnedBeforeTheError() {
+        // Each case fails partway through a 1000-byte chunk. The PCM decoded before the error
+        // (here not a whole number of chunks) must all come out first; the error follows, and
+        // stays: every later call throws it again.
+        val block = FlacFixtures.TINY_BLOCK.toLong()
+        val frameBytes = block * FlacFixtures.TINY_FRAME_BYTES
+        val formatChange = FlacFixtures.tinyFrame(5).also {
+            it[2] = ((it[2].toInt() and 0xF0) or 5).toByte() // 16 kHz instead of 8 kHz
+            FlacFixtures.fixCrcs(it, headerLength = 6)
+        }
+        val cases = listOf(
+            // Five good frames (3200 bytes), then a complete frame in another format.
+            Triple("format change", FlacFixtures.stream(tinyFrames(5) + formatChange, totalSamples = 6 * block), 5 * frameBytes),
+            // Concealment outweighs the audio, found at the end: everything decoded came out.
+            Triple(
+                "too damaged",
+                FlacFixtures.stream(
+                    tinyFrames(5).mapIndexed { i, f -> if (i in 1..3) corrupt(f, 100) else f }, totalSamples = 5 * block,
+                ),
+                5 * frameBytes,
+            ),
+        )
+        for ((name, bytes, expectedBytes) in cases) {
+            val clean = FlacDecoder.decode(FlacFixtures.multiFrameTiny(5)).pcmBytes()
+            for (window in listOf(16, 0)) {
+                val source = bytes.asUncopiedSource()
+                val decoder = FlacStreamDecoder.open(source, readFlacStreamHeader(source), 1000, window)
+                val (pcm, error) = drainUntilError(decoder)
+                assertTrue(error is FlacFormatException || error is FlacFormatChangeException, "$name: $error")
+                assertEquals(expectedBytes, pcm.size.toLong(), "$name, window $window")
+                if (name == "format change") assertContentEquals(clean, pcm, name)
+                val again = runCatching { decoder.nextChunk() }.exceptionOrNull()
+                assertEquals(error, again, "$name: a later call throws the same error")
+            }
+        }
+    }
+
+    /** Serves [bytes] up to [failAt], then fails as a broken connection or device would. */
+    private class FailingSource(private val bytes: ByteArray, private val failAt: Int) : RawSource {
+        private var pos = 0
+        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
+            if (pos >= failAt) throw IOException("read failed at $pos")
+            val n = minOf(byteCount, (failAt - pos).toLong()).toInt()
+            sink.write(bytes, pos, pos + n)
+            pos += n
+            return n.toLong()
+        }
+
+        override fun close() {}
+    }
+
+    @Test
+    fun pcmBeforeASourceErrorIsReturnedBeforeTheError() {
+        // The read fails in the middle of the stream, inside a chunk that is far from full.
+        val bytes = FlacFixtures.multiFrameTiny(40)
+        val clean = FlacDecoder.decode(bytes).pcmBytes()
+        val source = FailingSource(bytes, failAt = bytes.size / 2).buffered()
+        val decoder = FlacStreamDecoder.open(source, readFlacStreamHeader(source), 1 shl 20, 16)
+        val (pcm, error) = drainUntilError(decoder)
+        assertTrue(error is IOException, "$error")
+        val frameBytes = FlacFixtures.TINY_BLOCK * FlacFixtures.TINY_FRAME_BYTES
+        assertTrue(pcm.size >= 10 * frameBytes, "${pcm.size} bytes before the error")
+        assertEquals(0, pcm.size % frameBytes)
+        assertContentEquals(clean.copyOf(pcm.size), pcm)
     }
 
     @Test

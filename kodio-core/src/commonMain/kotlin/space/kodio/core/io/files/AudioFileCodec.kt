@@ -75,7 +75,8 @@ internal interface StreamingPcmDecoder {
 
     /**
      * Returns the next chunk of PCM in [format] (whole sample frames; the caller owns the array),
-     * or null at the end. Blocks while reading the source.
+     * or null at the end. Blocks while reading the source. On an error, the PCM decoded before it
+     * is returned first (the last chunk may be short), and the error is thrown by the next call.
      *
      * @throws AudioFileReadError if the data is invalid or unsupported. Errors of the source
      *   propagate as they are.

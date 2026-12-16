@@ -55,6 +55,7 @@ internal class Mp3StreamDecoder private constructor(
     private val info = Mp3decFrameInfo()
     private val pcm = ShortArray(MINIMP3_MAX_SAMPLES_PER_FRAME)
     private var finished = false
+    private var failure: Throwable? = null // thrown once the PCM decoded before it is handed out
     private lateinit var out: ChunkedPcmWriter
 
     /** Sample rate of the first decoded frame. */
@@ -70,19 +71,28 @@ internal class Mp3StreamDecoder private constructor(
 
     /**
      * Returns the next chunk of PCM (whole sample frames), or null at the end. Blocks while
-     * reading the source; errors of the source propagate as they are.
+     * reading the source; errors of the source propagate as they are, after the PCM decoded
+     * before them (the call that hits the error returns that PCM, the next one throws).
      */
     fun nextChunk(): ByteArray? {
-        while (true) {
-            out.poll()?.let { return it }
-            if (finished) return null
-            val samples = nextFrame()
-            if (samples < 0) {
-                finished = true
-                out.finish()
-            } else if (samples > 0) {
-                out.writeS16Le(pcm, samples * info.channels)
+        out.poll()?.let { return it }
+        failure?.let { throw it }
+        try {
+            while (true) {
+                out.poll()?.let { return it }
+                if (finished) return null
+                val samples = nextFrame()
+                if (samples < 0) {
+                    finished = true
+                    out.finish()
+                } else if (samples > 0) {
+                    out.writeS16Le(pcm, samples * info.channels)
+                }
             }
+        } catch (e: Throwable) {
+            failure = e
+            out.finish()
+            return out.poll() ?: throw e
         }
     }
 
