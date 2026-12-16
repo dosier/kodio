@@ -222,7 +222,11 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         val loaded = audioFlow.value ?: return SeekResult.Unsupported
         if (useTransportPlayback()) {
             val t = transport
-            if (t == null) {
+            // After an ingest failure has ended playback (State.Error), the next play()
+            // re-ingests into a fresh transport (see playViaTransport). Seeking the failed
+            // one would be dropped there; treat the seek as a pre-play seek instead.
+            val failedGeneration = t != null && t.ingestFailure != null && _state.value is State.Error
+            if (t == null || failedGeneration) {
                 // Pre-play seek: stash a pending cursor for known-finite content
                 // (matches JVM/Web historical behavior and pending-cursor semantics).
                 // Live/unbounded cannot wait for future data before ingest starts.

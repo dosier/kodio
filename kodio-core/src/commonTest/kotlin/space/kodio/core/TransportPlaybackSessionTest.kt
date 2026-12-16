@@ -243,6 +243,44 @@ class TransportPlaybackSessionTest {
     }
 
     @Test
+    fun seekAfterIngestFailure_isHonoredByTheNextPlay() = runRealTimeTest {
+        // After a mid-stream decode error the session is in Error, and play() re-ingests from
+        // the start. A seek accepted in Error must hold for that play, not be dropped.
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 3200) { 7 } // 200 ms
+        var collections = 0
+        session.load(
+            AudioFlow(
+                format,
+                flow {
+                    collections++
+                    if (collections == 1) {
+                        emit(pcm.copyOf(pcm.size / 2))
+                        throw IllegalStateException("corrupt frame")
+                    }
+                    emit(pcm)
+                },
+                knownByteCount = pcm.size.toLong(),
+            ),
+        )
+        session.play()
+        withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Error } }
+
+        assertEquals(SeekResult.Applied, session.seekTo(50.milliseconds))
+        assertEquals(50.milliseconds, session.position.value)
+        val writesBefore = session.sink.writes.size
+        session.play()
+        withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        assertEquals(2, collections)
+        val replayed = session.sink.writes.drop(writesBefore)
+        val seekOffset = format.bytesForDuration(50.milliseconds)
+        assertTrue(replayed.isNotEmpty(), "play() after the seek wrote nothing")
+        assertEquals(seekOffset, replayed.first().mediaByteOffset)
+        assertEquals(pcm.size - seekOffset, replayed.sumOf { it.bytes.size.toLong() })
+        session.release()
+    }
+
+    @Test
     fun release_cancelsSessionScope() = runRealTimeTest {
         val session = FakeTransportSession()
         session.load(
