@@ -283,6 +283,40 @@ class TransportPlaybackSessionTest {
         session.release()
     }
 
+    /** Regression: resume() after the failure played the old cursor and kept the seek for later. */
+    @Test
+    fun seekAfterIngestFailure_isHonoredByResume() = runRealTimeTest {
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 3200) { 7 } // 200 ms
+        val decoded = pcm.size / 2
+        session.load(
+            AudioFlow(
+                format,
+                flow {
+                    emit(pcm.copyOf(decoded))
+                    throw IllegalStateException("corrupt frame")
+                },
+                knownByteCount = pcm.size.toLong(),
+            ),
+        )
+        session.play()
+        withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Error } }
+
+        assertEquals(SeekResult.Applied, session.seekTo(50.milliseconds))
+        val writesBefore = session.sink.writes.size
+        session.resume() // plays what is buffered, from the seek target
+        val seekOffset = format.bytesForDuration(50.milliseconds)
+        withTimeout(5_000) {
+            while (session.sink.writes.drop(writesBefore).sumOf { it.bytes.size.toLong() } < decoded - seekOffset) {
+                delay(5)
+            }
+        }
+        val resumed = session.sink.writes.drop(writesBefore)
+        assertEquals(seekOffset, resumed.first().mediaByteOffset)
+        assertEquals(decoded - seekOffset, resumed.sumOf { it.bytes.size.toLong() })
+        session.release()
+    }
+
     /** Regression: a device that failed to close made load() throw with the old flow still loaded. */
     @Test
     fun load_whenClosingTheDeviceFails_stillLoadsTheNewFlow() = runRealTimeTest {

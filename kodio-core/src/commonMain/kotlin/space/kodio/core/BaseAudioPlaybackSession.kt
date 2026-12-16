@@ -234,7 +234,9 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                     return SeekResult.Unsupported
                 }
                 pendingSeekPosition = position
-                mediaBase = position
+                // A failed generation keeps its mediaBase: resume() applies the seek
+                // to it and leaves mediaBase alone if the seek is rejected there.
+                if (t == null) mediaBase = position
                 _position.value = position
                 log.debug { "seekTo($position) -> Applied (pending until transport starts)" }
                 return SeekResult.Applied
@@ -651,6 +653,9 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 val format = transportFormat
                 if (t != null && playbackJob?.isActive != true && format != null) {
                     val epoch = beginPlay()
+                    // A seek made in State.Error after an ingest failure was stashed for
+                    // the next play(); resuming the same buffer must honor it too.
+                    applyPendingSeek(t)
                     playbackJob = launchFeedLoop(epoch, t, "resume feed failed") {
                         // Device may have been closed at EOS.
                         ensureDeviceReadyForTransport(format)
