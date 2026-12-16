@@ -11,14 +11,16 @@ import space.kodio.core.io.files.mp3.id3.parseYear
  */
 internal fun vorbisCommentsToTags(comments: List<Pair<String, String>>): AudioTags {
     if (comments.isEmpty()) return AudioTags.Empty
-    val raw = LinkedHashMap<String, String>()
+    // Joined once at the end: appending to the joined string per entry would copy it every time,
+    // quadratic in the entries of one key (a 16 MiB comment block holds millions).
+    val values = LinkedHashMap<String, MutableList<String>>()
     for ((key, value) in comments) {
         val text = value.trim()
         if (text.isEmpty()) continue
-        val normalized = key.uppercase()
-        raw[normalized] = raw[normalized]?.let { "$it; $text" } ?: text
+        values.getOrPut(key.uppercase()) { ArrayList(1) } += text
     }
-    if (raw.isEmpty()) return AudioTags.Empty
+    if (values.isEmpty()) return AudioTags.Empty
+    val raw = values.mapValuesTo(LinkedHashMap(values.size)) { it.value.joinToString("; ") }
     return AudioTags(
         title = raw["TITLE"],
         artist = raw["ARTIST"] ?: raw["ALBUMARTIST"],
