@@ -110,7 +110,7 @@ sealed class AudioFileFormat(val extension: String) {
 
 class AudioFileReader(path: Path, fileSystem: FileSystem = SystemFileSystem) {
     fun read(): AudioRecording
-    fun stream(): AudioFlow          // decodes while collected; cold, reopens the file
+    fun stream(): AudioFlow          // decodes while collected (all formats); cold, reopens the file
     fun readMetadata(): AudioFileMetadata
     companion object {
         fun read(bytes: ByteArray, fileName: String? = null): AudioRecording

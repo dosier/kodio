@@ -9,6 +9,10 @@ import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileWriteError
+import space.kodio.core.io.files.ChunkedPcmWriter
+import space.kodio.core.io.files.PcmPassThroughStream
+import space.kodio.core.io.files.StreamingPcmDecoder
+import space.kodio.core.io.files.readAllToAudioSource
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.metadata.AudioTags
@@ -88,29 +92,70 @@ internal fun writeWav(from: AudioSource, to: Sink) {
  * Reads a RIFF/WAVE file from [from] and returns an [AudioSource] containing
  * the decoded PCM data and its [AudioFormat].
  *
- * Supports PCM-Int (format code 1) and IEEE-Float (format code 3).
- * Tolerates unknown chunks between `fmt ` and `data` (e.g. LIST, INFO, JUNK).
+ * Supports PCM-Int (format code 1) and IEEE-Float (format code 3), plain or as the sub-format of
+ * WAVE_FORMAT_EXTENSIBLE. Tolerates unknown chunks between `fmt ` and `data` (e.g. LIST, INFO, JUNK).
  */
-internal fun readWav(from: Source): AudioSource {
-    val metadata = scanWavHeader(from, loadData = true)
-    return metadata.audioSource
-        ?: throw AudioFileReadError.InvalidFile("No 'data' chunk found in WAV file.")
+internal fun readWav(from: Source): AudioSource =
+    openWavStream(from, { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }).readAllToAudioSource()
+
+/**
+ * Reads the WAV header from [from] and returns a decoder that passes the `data` chunk through
+ * in chunks of about [chunkBytes]; see [space.kodio.core.io.files.AudioFileCodec.openStream].
+ *
+ * A data size of 0xFFFFFFFF, or of 0 in a file whose RIFF size is 0 or 0xFFFFFFFF too (a header
+ * its writer never completed, as when recording to a pipe), means "until the end of the input".
+ */
+internal fun openWavStream(
+    from: Source,
+    chunkBytes: (AudioFormat) -> Int,
+    inputBytes: Long? = null,
+): StreamingPcmDecoder {
+    val header = scanWavHeader(from, readTags = false)
+    val format = header.audioFormat()
+    return PcmPassThroughStream(
+        source = from,
+        format = format,
+        dataBytes = header.dataSize,
+        chunkBytes = chunkBytes(format),
+        bigEndianSampleBytes = 0,
+        label = "WAV",
+        dataOffset = header.dataOffset,
+        inputBytes = inputBytes,
+    )
 }
 
 internal fun readWavMetadata(from: Source): AudioFileMetadata {
-    val metadata = scanWavHeader(from, loadData = false)
+    val metadata = scanWavHeader(from, readTags = true)
     return metadata.toFileMetadata()
 }
 
-private data class WavScanResult(
+private const val RIFF_SIZE_UNKNOWN = 0xFFFFFFFFL
+private const val WAVE_FORMAT_PCM = 1
+private const val WAVE_FORMAT_IEEE_FLOAT = 3
+private const val WAVE_FORMAT_EXTENSIBLE = 0xFFFE
+
+/** Bytes 2..15 of the KSDATAFORMAT_SUBTYPE_* GUIDs whose first two bytes are a WAVE format code. */
+private val KSDATAFORMAT_GUID_TAIL = byteArrayOf(
+    0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80.toByte(), 0x00, 0x00, 0xAA.toByte(), 0x00, 0x38, 0x9B.toByte(), 0x71,
+)
+
+private class WavHeader(
     val audioFormatCode: Int,
     val numChannels: Int,
     val sampleRate: Int,
     val bitsPerSample: Int,
-    val dataSize: Long,
+    /** Bytes of the `data` chunk, or null if the header does not say (read to the end). */
+    val dataSize: Long?,
+    /** Bytes of the file before the first sample. */
+    val dataOffset: Long,
     val tags: AudioTags,
-    val audioSource: AudioSource?,
 ) {
+    fun audioFormat(): AudioFormat = AudioFormat(
+        sampleRate = sampleRate,
+        channels = wavChannels(numChannels),
+        encoding = wavEncoding(audioFormatCode, bitsPerSample),
+    )
+
     fun toFileMetadata(): AudioFileMetadata {
         val encoding = wavEncoding(audioFormatCode, bitsPerSample)
         val sampleEncoding = when (encoding) {
@@ -118,8 +163,8 @@ private data class WavScanResult(
             is PcmFloat -> AudioEncodingInfo.Pcm(encoding)
         }
         val blockAlign = numChannels * (bitsPerSample / 8)
-        val byteRate = sampleRate * blockAlign
-        val duration = if (byteRate > 0 && dataSize > 0) {
+        val byteRate = sampleRate.toLong() * blockAlign
+        val duration = if (byteRate > 0 && dataSize != null && dataSize > 0) {
             (dataSize * 1000L / byteRate).milliseconds
         } else {
             null
@@ -127,7 +172,7 @@ private data class WavScanResult(
         return AudioFileMetadata(
             container = AudioFileFormat.Wav,
             sampleRate = sampleRate,
-            channels = Channels.fromInt(numChannels),
+            channels = wavChannels(numChannels),
             encoding = sampleEncoding,
             duration = duration,
             tags = tags,
@@ -135,7 +180,11 @@ private data class WavScanResult(
     }
 }
 
-private fun scanWavHeader(from: Source, loadData: Boolean): WavScanResult {
+/**
+ * Reads the RIFF header and the chunks before `data`, leaving [from] at the first sample.
+ * LIST chunks are parsed for tags only when [readTags] is set.
+ */
+private fun scanWavHeader(from: Source, readTags: Boolean): WavHeader {
     // --- RIFF header ---
     val riffId = try {
         from.readString(4)
@@ -145,17 +194,21 @@ private fun scanWavHeader(from: Source, loadData: Boolean): WavScanResult {
     if (riffId != "RIFF")
         throw AudioFileReadError.InvalidFile("Not a RIFF file (got '$riffId').")
 
+    val riffSize: Long
     try {
-        from.readIntLe() // file size minus 8 — not needed for parsing
+        riffSize = from.readIntLe().toLong() and 0xFFFFFFFFL
 
         val waveId = from.readString(4)
         if (waveId != "WAVE")
             throw AudioFileReadError.InvalidFile("Not a WAVE file (got '$waveId').")
+    } catch (e: AudioFileReadError) {
+        throw e
     } catch (e: Exception) {
         throw AudioFileReadError.InvalidFile("Cannot read RIFF header: file is too short or unreadable.", cause = e)
     }
 
     // --- Chunk-scanning loop ---
+    var offset = 12L
     var audioFormatCode = -1
     var numChannels = -1
     var sampleRate = -1
@@ -164,79 +217,94 @@ private fun scanWavHeader(from: Source, loadData: Boolean): WavScanResult {
     var tags = AudioTags.Empty
 
     while (true) {
-        val chunkId = try {
-            from.readString(4)
+        val chunkId: String
+        val chunkSize: Long
+        try {
+            chunkId = from.readString(4)
+            chunkSize = from.readIntLe().toLong() and 0xFFFFFFFFL
         } catch (_: Exception) {
             throw AudioFileReadError.InvalidFile("Unexpected end of file before 'data' chunk.")
         }
-        val chunkSize = from.readIntLe().toLong()
+        offset += 8
+        // RIFF chunks are padded to an even size.
+        val padded = chunkSize + (chunkSize and 1L)
 
         when (chunkId) {
             "fmt " -> {
-                audioFormatCode = from.readShortLe().toInt() and 0xFFFF
-                numChannels = from.readShortLe().toInt() and 0xFFFF
-                sampleRate = from.readIntLe()
-                from.readIntLe()  // byteRate — derived, not stored
-                from.readShortLe() // blockAlign — derived, not stored
-                bitsPerSample = from.readShortLe().toInt() and 0xFFFF
-
-                // Skip any extra fmt bytes (e.g. cbSize in extended format)
-                val extraBytes = chunkSize - 16
-                if (extraBytes > 0) from.skip(extraBytes)
-
+                if (chunkSize < 16)
+                    throw AudioFileReadError.InvalidFile("'fmt ' chunk too small ($chunkSize bytes).")
+                try {
+                    audioFormatCode = from.readShortLe().toInt() and 0xFFFF
+                    numChannels = from.readShortLe().toInt() and 0xFFFF
+                    sampleRate = from.readIntLe()
+                    from.readIntLe()  // byteRate — derived, not stored
+                    from.readShortLe() // blockAlign — derived, not stored
+                    bitsPerSample = from.readShortLe().toInt() and 0xFFFF
+                    var extraBytes = padded - 16
+                    if (audioFormatCode == WAVE_FORMAT_EXTENSIBLE && chunkSize >= 40) {
+                        from.readShortLe() // cbSize
+                        from.readShortLe() // wValidBitsPerSample: samples are MSB-aligned in their container
+                        from.readIntLe()   // dwChannelMask
+                        val subFormat = from.readShortLe().toInt() and 0xFFFF
+                        val guidTail = from.readExactly(14)
+                        extraBytes -= 24
+                        if (guidTail.contentEquals(KSDATAFORMAT_GUID_TAIL)) audioFormatCode = subFormat
+                    }
+                    // Skip any extra fmt bytes (e.g. cbSize in extended format)
+                    if (extraBytes > 0) from.skip(extraBytes)
+                } catch (e: Exception) {
+                    throw AudioFileReadError.InvalidFile("Failed to read 'fmt ' chunk.", cause = e)
+                }
                 fmtFound = true
             }
 
             "data" -> {
                 if (!fmtFound)
                     throw AudioFileReadError.InvalidFile("'data' chunk found before 'fmt ' chunk.")
-
-                val encoding = wavEncoding(audioFormatCode, bitsPerSample)
-
-                val format = AudioFormat(
-                    sampleRate = sampleRate,
-                    channels = Channels.fromInt(numChannels),
-                    encoding = encoding
-                )
-
-                val audioSource = if (loadData) {
-                    val buffer = Buffer()
-                    from.readTo(buffer, chunkSize)
-                    AudioSource.of(format, buffer)
-                } else {
-                    from.skip(chunkSize)
-                    null
-                }
-
-                return WavScanResult(
+                // Validate the format before any sample is read.
+                wavEncoding(audioFormatCode, bitsPerSample)
+                wavChannels(numChannels)
+                val unknownSize = chunkSize == RIFF_SIZE_UNKNOWN ||
+                    (chunkSize == 0L && (riffSize == 0L || riffSize == RIFF_SIZE_UNKNOWN))
+                return WavHeader(
                     audioFormatCode = audioFormatCode,
                     numChannels = numChannels,
                     sampleRate = sampleRate,
                     bitsPerSample = bitsPerSample,
-                    dataSize = chunkSize,
+                    dataSize = if (unknownSize) null else chunkSize,
+                    dataOffset = offset,
                     tags = tags,
-                    audioSource = audioSource,
                 )
             }
 
             "LIST" -> {
-                if (chunkSize <= Int.MAX_VALUE) {
+                if (readTags && chunkSize <= Int.MAX_VALUE) {
                     val listData = from.readExactly(chunkSize.toInt())
                     tags = mergeWavTags(tags, parseWavListInfo(listData))
+                    if (padded != chunkSize) from.skip(1)
                 } else {
-                    from.skip(chunkSize)
+                    from.skip(padded)
                 }
             }
 
             else -> {
-                from.skip(chunkSize)
+                from.skip(padded)
             }
         }
+        offset += padded
     }
 }
 
+private fun wavChannels(numChannels: Int): Channels = when (numChannels) {
+    1 -> Channels.Mono
+    2 -> Channels.Stereo
+    else -> throw AudioFileReadError.UnsupportedFormat(
+        "WAV channel count $numChannels is not supported (only 1 or 2)."
+    )
+}
+
 private fun wavEncoding(audioFormatCode: Int, bitsPerSample: Int): SampleEncoding = when (audioFormatCode) {
-    1 -> PcmInt(
+    WAVE_FORMAT_PCM -> PcmInt(
         bitDepth = when (bitsPerSample) {
             8 -> IntBitDepth.Eight
             16 -> IntBitDepth.Sixteen
@@ -251,7 +319,7 @@ private fun wavEncoding(audioFormatCode: Int, bitsPerSample: Int): SampleEncodin
         signed = bitsPerSample != 8 // WAV convention: 8-bit is unsigned
     )
 
-    3 -> PcmFloat(
+    WAVE_FORMAT_IEEE_FLOAT -> PcmFloat(
         precision = when (bitsPerSample) {
             32 -> FloatPrecision.F32
             64 -> FloatPrecision.F64

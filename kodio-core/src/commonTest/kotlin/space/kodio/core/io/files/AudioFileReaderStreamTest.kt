@@ -7,11 +7,8 @@ import kotlinx.coroutines.launch
 import kotlinx.io.Buffer
 import kotlinx.io.RawSource
 import kotlinx.io.buffered
-import kotlinx.io.readByteArray
 import space.kodio.core.AudioFlow
-import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.flac.FlacFixtures
-import space.kodio.core.io.files.wav.writeWav
 import space.kodio.core.runRealTimeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -189,17 +186,5 @@ class AudioFileReaderStreamTest {
         val (pcm, failure) = collectUntilFailure(flow)
         assertNull(failure)
         assertEquals(flow.knownByteCount, pcm.size.toLong())
-    }
-
-    @Test
-    fun formatsThatDoNotStreamFallBackToTheDecodedRecording() = runRealTimeTest {
-        val format = AudioFileReader.read(flac).format
-        val pcm = ByteArray(4000) { (it * 7).toByte() }
-        val wav = Buffer().also { writeWav(AudioSource.of(format, Buffer().apply { write(pcm) }), it) }.readByteArray()
-        val expected = AudioFileReader.read(wav, "clip.wav")
-        val flow = AudioFileReader.stream(wav, "clip.wav")
-        assertEquals(expected.format, flow.format)
-        assertEquals(expected.sizeInBytes, flow.knownByteCount)
-        assertContentEquals(expected.toByteArray(), flow.toList().fold(ByteArray(0)) { acc, c -> acc + c })
     }
 }

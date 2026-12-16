@@ -39,8 +39,8 @@ class AudioFileReader(
     /**
      * Reads the audio file and returns an [AudioRecording].
      *
-     * FLAC, and MP3 with a Xing/LAME or VBRI header, are decoded straight from the file, so only
-     * the decoded PCM is held in memory, not the file as well.
+     * Every format but MP3 without a Xing/LAME or VBRI header is decoded straight from the file,
+     * so only the decoded PCM is held in memory, not the file as well.
      *
      * @throws AudioFileReadError.InvalidFile if the file is not a valid audio file.
      * @throws AudioFileReadError.UnsupportedFormat if the audio encoding is not supported.
@@ -77,8 +77,9 @@ class AudioFileReader(
      * thrown from the flow, after the chunks before it were emitted; a player then ends in
      * `AudioPlaybackSession.State.Error`.
      *
-     * FLAC streams this way, and so does MP3 with a Xing/LAME or VBRI header (most encoders write
-     * one; its frame count gives the length). Other formats, and MP3 without such a header, are
+     * Every supported format streams this way: WAV, AIFF and AU pass their samples through chunk
+     * by chunk, FLAC decodes frame by frame, and so does MP3 with a Xing/LAME or VBRI header (most
+     * encoders write one; its frame count gives the length). Only MP3 without such a header is
      * decoded whole by this call, and the flow then emits the decoded recording
      * ([AudioRecording.asAudioFlow]).
      *
