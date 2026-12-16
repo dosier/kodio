@@ -115,9 +115,12 @@ internal fun parseFlacStreamHeader(bytes: ByteArray): FlacStreamHeader {
  *
  * Only STREAMINFO and the last Vorbis comment block (the one the parser keeps) are held in
  * memory: a leading ID3v2 tag and every other metadata block (pictures, padding, ...; up to
- * 16 MiB each, with no limit on their count) are skipped. The parser is given those two blocks,
- * then the block that ends the walk: an empty last block, or the first block it would reject,
- * which no skipped block can be before. [FlacStreamHeader.firstFrameOffset] is the real offset.
+ * 16 MiB each) are skipped. The parser is given those two blocks, then the block that ends the
+ * walk: an empty last block, or the first block it would reject, which no skipped block can be
+ * before. [FlacStreamHeader.firstFrameOffset] is the real offset.
+ *
+ * @throws FlacFormatException as soon as the metadata passes 2 GiB, so a [source] that never
+ *   ends cannot keep the walk going.
  */
 internal fun readFlacStreamHeader(source: Source): FlacStreamHeader {
     var offset = 0L // bytes consumed from source
@@ -155,6 +158,7 @@ internal fun readFlacStreamHeader(source: Source): FlacStreamHeader {
     if (read(head, FLAC_MAGIC.size.toLong()) && isFlacMagic(head.peek().readByteArray())) {
         var first = true
         while (true) {
+            if (offset > Int.MAX_VALUE) throw metadataTooLarge()
             if (!source.request(4)) {
                 end.transferFrom(source) // a cut-off block header
                 break
@@ -199,9 +203,11 @@ internal fun readFlacStreamHeader(source: Source): FlacStreamHeader {
     comments?.transferTo(head)
     end.transferTo(head)
     val parsed = parseFlacStreamHeader(head.readByteArray())
-    if (offset > Int.MAX_VALUE) throw FlacFormatException("FLAC metadata is larger than 2 GiB")
+    if (offset > Int.MAX_VALUE) throw metadataTooLarge()
     return FlacStreamHeader(parsed.streamInfo, parsed.comments, firstFrameOffset = offset.toInt())
 }
+
+private fun metadataTooLarge() = FlacFormatException("FLAC metadata is larger than 2 GiB")
 
 private val ID3_MAGIC = byteArrayOf(0x49, 0x44, 0x33) // "ID3"
 
