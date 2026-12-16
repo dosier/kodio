@@ -39,6 +39,8 @@ internal object Mp3Codec : AudioFileCodec {
 
     override fun readMetadata(source: Source): AudioFileMetadata = readMp3Metadata(source)
 
+    override fun readMetadataBytes(bytes: ByteArray): AudioFileMetadata = readMp3MetadataBytes(bytes)
+
     override fun decode(source: Source): AudioSource = readMp3(source)
 
     override fun encode(from: AudioSource, to: Sink) {

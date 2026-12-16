@@ -25,6 +25,8 @@ internal object FlacCodec : AudioFileCodec {
 
     override fun readMetadata(source: Source): AudioFileMetadata = readFlacMetadata(source)
 
+    override fun readMetadataBytes(bytes: ByteArray): AudioFileMetadata = readFlacMetadataBytes(bytes)
+
     override fun decode(source: Source): AudioSource = readFlac(source)
 
     override fun decodeBytes(bytes: ByteArray): DecodedPcm = decodeFlacToPcm(bytes)

@@ -1,6 +1,5 @@
 package space.kodio.core.io.files
 
-import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlinx.io.buffered
 import kotlinx.io.files.FileSystem
@@ -113,9 +112,8 @@ class AudioFileReader(
             explicit: AudioFileFormat?,
         ): AudioFileMetadata {
             val codec = resolveCodec(probePrefix(bytes), fileName, explicit)
-            val source = Buffer().apply { write(bytes) }
             return try {
-                codec.readMetadata(source)
+                codec.readMetadataBytes(bytes)
             } catch (e: AudioFileReadError) {
                 throw e
             } catch (e: Exception) {

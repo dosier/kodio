@@ -37,6 +37,12 @@ internal interface AudioFileCodec {
         val decoded = decode(Buffer().apply { write(bytes) })
         return DecodedPcm(decoded.format, listOf(decoded.source.readByteArray()))
     }
+
+    /**
+     * Reads the metadata of a whole in-memory file. The default goes through [readMetadata];
+     * codecs that parse a [ByteArray] anyway override it to skip copying the file twice.
+     */
+    fun readMetadataBytes(bytes: ByteArray): AudioFileMetadata = readMetadata(Buffer().apply { write(bytes) })
     fun encode(from: AudioSource, to: Sink)
 }
 
