@@ -7,6 +7,7 @@ import space.kodio.core.transport.PlaybackBuffer
 import space.kodio.core.transport.TransportController
 import space.kodio.core.util.namedLogger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -158,6 +159,13 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
      * [Player.awaitComplete] cuts off the tail. Default `0` (no device queue).
      */
     internal open fun deviceQueuedFrames(): Long = 0L
+
+    /**
+     * How feed loops are started. Tests use [CoroutineStart.UNDISPATCHED] to run a
+     * loop that ends at once inside the call that launched it.
+     */
+    internal open val feedLoopStart: CoroutineStart
+        get() = CoroutineStart.DEFAULT
 
     // --- Transport runtime (retained across Finished until stop/load) ---
 
@@ -483,7 +491,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         controller: TransportController,
         message: String,
         prelude: suspend () -> Unit = {},
-    ): Job = scope.launch {
+    ): Job = scope.launch(start = feedLoopStart) {
         try {
             prelude()
             runTransportFeedLoop(epoch, controller)
@@ -649,6 +657,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         _transportPaused.value = false
         // A parked feed loop simply wakes up. Only start a new generation when the
         // loop has ended (e.g. EOS closed it) so two loops never feed at once.
+        var restart: (() -> Unit)? = null
         runAndUpdateState(State.Playing) {
             if (useTransportPlayback() && transport != null) {
                 onTransportResumed()
@@ -659,16 +668,21 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                     // A seek made in State.Error after an ingest failure was stashed for
                     // the next play(); resuming the same buffer must honor it too.
                     applyPendingSeek(t)
-                    playbackJob = launchFeedLoop(epoch, t, "resume feed failed") {
-                        // Device may have been closed at EOS.
-                        ensureDeviceReadyForTransport(format)
-                        t.prime()
+                    restart = {
+                        playbackJob = launchFeedLoop(epoch, t, "resume feed failed") {
+                            // Device may have been closed at EOS.
+                            ensureDeviceReadyForTransport(format)
+                            t.prime()
+                        }
                     }
                 }
             } else {
                 onResume()
             }
         }
+        // Launched only after the Playing transition (restart is null when it failed):
+        // a loop that ends at once (Finished / Error) must have the last word on state.
+        restart?.invoke()
     }
 
     final override fun stop() {

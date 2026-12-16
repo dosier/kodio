@@ -3,6 +3,7 @@
 package space.kodio.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -375,6 +376,42 @@ class TransportPlaybackSessionTest {
         assertTrue(replayed.isNotEmpty(), "second play() wrote nothing")
         assertEquals(0L, replayed.first().mediaByteOffset)
         assertEquals(pcm.size, replayed.sumOf { it.bytes.size })
+        session.release()
+    }
+
+    /**
+     * Regression: resume() set Playing after launching the feed loop, so a loop that
+     * ended at once (nothing left to play) had its Finished overwritten: stuck in Playing.
+     * The loop runs undispatched, i.e. to completion inside resume(), so no timing is involved.
+     */
+    @Test
+    fun resumeAfterFinish_loopThatEndsAtOnce_keepsFinished() = runRealTimeTest {
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 5 }
+        session.load(AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+        session.play()
+        withTimeout(2_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+
+        session.feedLoopUndispatched = true
+        session.resume()
+        assertIs<AudioPlaybackSession.State.Finished>(session.state.value)
+        session.release()
+    }
+
+    /** Same race when the restarted feed loop fails at once: Error must win over Playing. */
+    @Test
+    fun resumeAfterFinish_loopThatFailsAtOnce_keepsError() = runRealTimeTest {
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 5 }
+        session.load(AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+        session.play()
+        withTimeout(2_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+
+        session.deviceReadyFailure = IllegalStateException("device gone")
+        session.feedLoopUndispatched = true
+        session.resume()
+        val error = assertIs<AudioPlaybackSession.State.Error>(session.state.value)
+        assertEquals("device gone", error.error.message)
         session.release()
     }
 
@@ -825,6 +862,13 @@ private class FakeTransportSession(
     /** When set, device writes throw it (simulates a lost output route). */
     @kotlin.concurrent.Volatile
     var writeFailure: Throwable? = null
+
+    /** When `true`, feed loops start undispatched (run inside the launching call). */
+    @kotlin.concurrent.Volatile
+    var feedLoopUndispatched = false
+
+    override val feedLoopStart: CoroutineStart
+        get() = if (feedLoopUndispatched) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
 
     /** When set, re-opening the device for a retained buffer throws it. */
     @kotlin.concurrent.Volatile
