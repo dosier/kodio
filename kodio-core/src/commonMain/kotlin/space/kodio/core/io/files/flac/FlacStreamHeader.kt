@@ -25,7 +25,6 @@ internal class FlacStreamInfo(
  */
 internal class FlacStreamHeader(
     val streamInfo: FlacStreamInfo,
-    val vendor: String?,
     val comments: List<Pair<String, String>>,
     val firstFrameOffset: Int,
 )
@@ -69,7 +68,6 @@ internal fun findFlacMarker(bytes: ByteArray): Int {
 internal fun parseFlacStreamHeader(bytes: ByteArray): FlacStreamHeader {
     var pos = findFlacMarker(bytes) + FLAC_MAGIC.size
     var streamInfo: FlacStreamInfo? = null
-    var vendor: String? = null
     var comments: List<Pair<String, String>> = emptyList()
 
     var isLast = false
@@ -90,11 +88,7 @@ internal fun parseFlacStreamHeader(bytes: ByteArray): FlacStreamHeader {
                 if (length < STREAMINFO_LENGTH) throw FlacFormatException("STREAMINFO block too short")
                 streamInfo = parseStreamInfo(bytes, pos)
             }
-            BLOCK_VORBIS_COMMENT -> {
-                val parsed = parseVorbisCommentBlock(bytes, pos, length)
-                vendor = parsed.first
-                comments = parsed.second
-            }
+            BLOCK_VORBIS_COMMENT -> comments = parseVorbisCommentBlock(bytes, pos, length)
             127 -> throw FlacFormatException("Invalid FLAC metadata block type 127")
             else -> Unit // PADDING, APPLICATION, SEEKTABLE, CUESHEET, PICTURE: not needed
         }
@@ -104,7 +98,6 @@ internal fun parseFlacStreamHeader(bytes: ByteArray): FlacStreamHeader {
 
     return FlacStreamHeader(
         streamInfo = streamInfo ?: throw FlacFormatException("Missing STREAMINFO block"),
-        vendor = vendor,
         comments = comments,
         firstFrameOffset = pos,
     )
@@ -146,7 +139,7 @@ private fun parseVorbisCommentBlock(
     bytes: ByteArray,
     offset: Int,
     length: Int,
-): Pair<String?, List<Pair<String, String>>> {
+): List<Pair<String, String>> {
     val end = offset + length
     var pos = offset
 
@@ -160,18 +153,17 @@ private fun parseVorbisCommentBlock(
         return if (value > end - pos) null else value.toInt()
     }
 
-    val vendorLength = readLength() ?: return null to emptyList()
-    val vendor = bytes.decodeToString(pos, pos + vendorLength)
-    pos += vendorLength
+    val vendorLength = readLength() ?: return emptyList()
+    pos += vendorLength // the encoder name: not needed
 
-    val count = readLength() ?: return vendor to emptyList()
+    val count = readLength() ?: return emptyList()
     val comments = ArrayList<Pair<String, String>>(minOf(count, 256))
     repeat(count) {
-        val entryLength = readLength() ?: return vendor to comments
+        val entryLength = readLength() ?: return comments
         val entry = bytes.decodeToString(pos, pos + entryLength)
         pos += entryLength
         val eq = entry.indexOf('=')
         if (eq > 0) comments += entry.substring(0, eq) to entry.substring(eq + 1)
     }
-    return vendor to comments
+    return comments
 }

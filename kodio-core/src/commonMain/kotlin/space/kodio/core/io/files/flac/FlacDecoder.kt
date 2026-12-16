@@ -36,7 +36,6 @@ internal object FlacDecoder {
     private val FRAME_SAMPLE_RATES = intArrayOf(
         0, 88_200, 176_400, 192_000, 8_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 96_000,
     )
-    private const val MAX_CONCEALED_GAP = MAX_CONCEALED_FRAMES * MAX_BLOCK_SIZE
 
     /**
      * How far concealed silence may run ahead of really decoded audio, in samples per channel,
@@ -44,7 +43,7 @@ internal object FlacDecoder {
      * bound applies while decoding, so a small crafted file cannot make the decoder allocate
      * huge amounts of silence before that check.
      */
-    private const val MAX_CONCEALED_LEAD = MAX_CONCEALED_GAP
+    private const val MAX_CONCEALED_LEAD = MAX_CONCEALED_FRAMES * MAX_BLOCK_SIZE
 
     /** Read budget of failed frame decodes before any input is passed; see [failedReadAllowance]. */
     private const val FAILED_READ_ALLOWANCE = 4L shl 20
@@ -138,7 +137,7 @@ internal object FlacDecoder {
         // lost to damaged headers. In a fixed-blocksize stream the coded number counts frames,
         // in a variable-blocksize stream it counts samples.
         var lastNumber = -1L // coded number of the last accepted or concealed frame; -1 = none yet
-        var lastBlockSize = 0
+        var lastBlockSize = 0 // 0 until a frame is accepted or concealed through its trusted header
         var nominalBlockSize = 0 // block size of a fixed-blocksize stream
         var largestBlockSize = 0 // largest block size of an accepted or concealed frame
         var fixedSizesConsistent = true // false for frame-numbered streams that vary the block size anyway
@@ -147,7 +146,6 @@ internal object FlacDecoder {
         // truly fixed-blocksize stream has equal minimum and maximum block sizes (Flake's do not).
         var fixedBitCountsSamples = info.minBlockSize != info.maxBlockSize
         var lastWasDecoded = false // the last accepted frame passed CRC-16 (not concealed)
-        var lastWasConcealed = false // the last accepted frame was concealed through its trusted header
         var blockSteps = 0 // verified frame pairs whose numbers are exactly one block apart
         // Where the bytes not yet explained by a frame start: the end of the last decoded frame, or
         // the body of the last concealed one. Used to recognise a final frame lost to damage.
@@ -230,7 +228,6 @@ internal object FlacDecoder {
                     lastBlockSize = blockSize
                     largestBlockSize = maxOf(largestBlockSize, blockSize)
                     lastWasDecoded = false
-                    lastWasConcealed = true
                     // A body cut off by the end of the data explains every byte up to it (a partial
                     // download); a body that broke earlier may hide a lost final frame after it.
                     unexplainedFrom = if (e is FlacEndOfDataException && end == bytes.size) bytes.size else frameHeader.bodyOffset
@@ -247,8 +244,9 @@ internal object FlacDecoder {
                 // AudioFormat, so this cannot be represented; fail instead of playing it wrong.
                 throw FlacFormatChangeException(describeFormatChange(frameHeader, info, decodedSamples, framesDecoded == 0))
             }
-            if (!variable && (lastWasDecoded || lastWasConcealed) && lastBlockSize > 1) {
-                // Two verified frames in a row say how a fixed-blocksize stream numbers its frames.
+            if (!variable && lastBlockSize > 1) {
+                // Two verified frames in a row say how a fixed-blocksize stream numbers its frames
+                // (a set lastBlockSize means a frame before this one was decoded or concealed).
                 // A concealed frame before this one also counts, but only to show frame numbering:
                 // its header passed CRC-8 and was in sequence, so its number and block size hold,
                 // and without it damage from the first frame on would hide a wrong guess until
@@ -306,23 +304,19 @@ internal object FlacDecoder {
             decodedSamples += blockSize
             framesDecoded++
             lastWasDecoded = true
-            lastWasConcealed = false
             pos = frame.endOffset
             unexplainedFrom = pos
         }
 
-        if (framesDecoded > 0) {
-            val missing = lostFinalFrame(info.totalSamples, decodedSamples, largestBlockSize, bytes.size - unexplainedFrom)
-            // Only if the result stays within the damage limits: padding must never make a
-            // decodable file fail.
-            if (missing > 0 && (concealedSamples + missing) * 2 <= decodedSamples + missing) {
-                logger.debug { "FLAC final frame lost to damage: padding $missing samples" }
-                conceal(missing)
-            }
-        }
-
         if (framesDecoded == 0) {
             throw FlacFormatException("No decodable FLAC frames found")
+        }
+        val missing = lostFinalFrame(info.totalSamples, decodedSamples, largestBlockSize, bytes.size - unexplainedFrom)
+        // Only if the result stays within the damage limits: padding must never make a
+        // decodable file fail.
+        if (missing > 0 && (concealedSamples + missing) * 2 <= decodedSamples + missing) {
+            logger.debug { "FLAC final frame lost to damage: padding $missing samples" }
+            conceal(missing)
         }
         if (concealedSamples * 2 > decodedSamples) {
             throw FlacFormatException(
@@ -763,8 +757,7 @@ internal object FlacDecoder {
             var remaining = samples
             while (remaining > 0) {
                 val n = minOf(remaining, framesAvailable().toLong()).toInt()
-                // Chunks are fresh arrays, but stay explicit: silence is zero.
-                current.fill(0, used, used + n * frameBytes)
+                // Chunks are fresh arrays and nothing is written past [used]: already silence.
                 used += n * frameBytes
                 sizeInBytes += n.toLong() * frameBytes
                 remaining -= n

@@ -17,8 +17,6 @@ internal class FlacBitReader(
     /** Number of bits already consumed from [bytePos] (0..7). */
     private var bitPos: Int = 0
 
-    val isByteAligned: Boolean get() = bitPos == 0
-
     fun alignToByte() {
         if (bitPos != 0) {
             bitPos = 0
