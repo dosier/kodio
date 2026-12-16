@@ -10,8 +10,8 @@ import kotlin.time.measureTimedValue
 import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
 
 /**
- * Crafted false syncs, and crafted frames that fail to decode, must not cost a full frame body each (JVM only: a wall-clock bound, with a
- * wide margin, is the observable symptom).
+ * Crafted false syncs, and crafted frames that fail to decode, must not cost a full frame body each
+ * (JVM only: a wall-clock bound is the observable symptom).
  */
 class FlacFalseSyncBudgetTest {
 
@@ -43,8 +43,8 @@ class FlacFalseSyncBudgetTest {
      * frames numbered from 128), so each is concealed through a trusted header. Each one's first
      * subframe is VERBATIM, which reads 8 KiB past all later units; its second subframe header
      * then lands on a 0x10 byte (FIXED order 0, Rice), and a residual of zero bytes reads unary
-     * codes up to the end of the data. Without a budget on failed trusted decodes, every unit
-     * reads the whole zero tail: about 1000 x 48 MiB.
+     * codes up to the end of the data. Failed trusted decodes share the budget of all failed
+     * decodes, so once it is spent each unit reads only its 16 KiB VERBATIM size.
      */
     @Test
     fun packedTrustedHeadersThatFailAreReadWithinABudget() {
@@ -62,9 +62,12 @@ class FlacFalseSyncBudgetTest {
             bytes[header.size + k * unitBytes + unitBytes + 2 * 4096] = 0x10
         }
 
+        // Five decodes take about 0.3 s. Capping each failed frame at 4 MiB without the shared
+        // budget reads about 1000 x 4 MiB per decode, about 4 s for five; with no cap, 1000 x 48 MiB.
+        // Several decodes keep JIT warm-up from deciding the bound.
         val took = measureTime {
-            assertFailsWith<FlacFormatException> { FlacDecoder.decode(bytes) }
+            repeat(5) { assertFailsWith<FlacFormatException> { FlacDecoder.decode(bytes) } }
         }
-        assertTrue(took < 5.seconds, "whole-array decode took $took")
+        assertTrue(took < 2.seconds, "five whole-array decodes took $took")
     }
 }
