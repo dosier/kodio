@@ -322,4 +322,34 @@ class PcmFileStreamTest {
             assertTrue(source.closed, name)
         }
     }
+
+    /** A source over [bytes] that fails with an [kotlinx.io.IOException] once [failAt] bytes were read. */
+    private class FailingSource(private val bytes: ByteArray, private val failAt: Int) : RawSource {
+        private var pos = 0
+
+        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
+            if (pos == failAt) throw kotlinx.io.IOException("connection lost")
+            val n = minOf(byteCount, (failAt - pos).toLong(), 1000L).toInt()
+            sink.write(bytes, pos, pos + n)
+            pos += n
+            return n.toLong()
+        }
+
+        override fun close() = Unit
+    }
+
+    @Test
+    fun sourceErrorComesAfterTheFramesReadBeforeIt() = runRealTimeTest {
+        // The error hits while the second 16 KiB chunk is being read: its first 3616 bytes are
+        // emitted before the flow fails, as FLAC and MP3 do.
+        for ((name, writer) in listOf<Pair<String, (AudioSource, Buffer) -> Unit>>("a.wav" to ::writeWav, "a.aiff" to ::writeAiff, "a.au" to ::writeAu)) {
+            val bytes = encode(stereo16, pcm, writer)
+            val headerBytes = bytes.size - pcm.size
+            val flow = AudioFileReader.stream(FailingSource(bytes, headerBytes + 20000).buffered(), name)
+            var got = ByteArray(0)
+            val failure = runCatching { flow.collect { got += it } }.exceptionOrNull()
+            assertTrue(failure is AudioFileReadError.IO, "$name: $failure")
+            assertContentEquals(pcm.copyOf(20000), got, name)
+        }
+    }
 }

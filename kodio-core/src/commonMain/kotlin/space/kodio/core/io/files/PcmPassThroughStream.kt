@@ -38,6 +38,7 @@ internal class PcmPassThroughStream(
     private var remaining = wholeFrameBytes ?: Long.MAX_VALUE
     private var ended = false
     private var produced = 0L
+    private var failure: Throwable? = null // thrown once the whole frames read before it are handed out
 
     override val expectedByteCount: Long? = when {
         inputBytes == null -> wholeFrameBytes
@@ -54,23 +55,32 @@ internal class PcmPassThroughStream(
     }
 
     override fun nextChunk(): ByteArray? {
+        failure?.let { throw it }
         if (ended || remaining == 0L) return null
         val want = minOf(chunkCapacity.toLong(), remaining).toInt()
         val chunk = ByteArray(want)
         var n = 0
-        while (n < want) {
-            val read = source.readAtMostTo(chunk, n, want)
-            if (read < 0) break
-            n += read
+        try {
+            while (n < want) {
+                val read = source.readAtMostTo(chunk, n, want)
+                if (read < 0) break
+                n += read
+            }
+        } catch (e: Throwable) {
+            // As the other decoders do: hand out the whole frames read so far, then throw.
+            failure = e
+            if (n < frameBytes) throw e
         }
         var size = want
         if (n < want) {
-            ended = true
             size = n / frameBytes * frameBytes
-            if (dataBytes != null) {
-                logger.warn { "$label data ends after ${produced + n} of the $dataBytes bytes its header announces" }
+            if (failure == null) {
+                ended = true
+                if (dataBytes != null) {
+                    logger.warn { "$label data ends after ${produced + n} of the $dataBytes bytes its header announces" }
+                }
+                if (size == 0) return null
             }
-            if (size == 0) return null
         }
         remaining -= size
         produced += size
