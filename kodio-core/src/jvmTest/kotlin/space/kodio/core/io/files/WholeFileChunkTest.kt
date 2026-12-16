@@ -27,11 +27,7 @@ class WholeFileChunkTest {
     }
 
     /** About [frames] x 16 KB of PCM in 4096-sample stereo 16-bit VERBATIM frames. */
-    private fun verbatimFlac(frames: Int): ByteArray =
-        FlacFixtures.stream(
-            List(frames) { n -> FlacFixtures.verbatimFrame(n, 4096) { ch, i -> (n * 31 + i * 7 + ch) and 0xFFFF } },
-            totalSamples = frames * 4096L,
-        )
+    private fun verbatimFlac(frames: Int): ByteArray = FlacFixtures.verbatimStream(frames)
 
     @Test
     fun flacReadKeepsChunksBelowHumongousSize() {

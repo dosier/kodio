@@ -107,9 +107,7 @@ class FlacCodecTest {
         // Claim 400M samples (1.6 GB of PCM) in a 396-byte file; decode must size by real frames.
         val bytes = tinyFlac()
         val total = 400_000_000L
-        val body = 8 // STREAMINFO body offset: "fLaC" + block header
-        bytes[body + 13] = ((bytes[body + 13].toInt() and 0xF0) or ((total ushr 32).toInt() and 0x0F)).toByte()
-        for (i in 0 until 4) bytes[body + 14 + i] = (total ushr (24 - 8 * i)).toByte()
+        FlacFixtures.setTotalSamples(bytes, total)
         val result = FlacDecoder.decode(bytes)
         assertEquals(total, result.header.streamInfo.totalSamples)
         assertEquals(640, result.pcmBytes().size)

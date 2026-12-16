@@ -22,14 +22,8 @@ class FlacMemoryTest {
     private val blockSize = 4096
 
     /** About 5 MB of PCM in 4096-sample VERBATIM frames (the size real encoders use). */
-    private fun largeFlac(totalSamples: Long?): ByteArray {
-        val bytes = FlacFixtures.stream(
-            List(frames) { n -> FlacFixtures.verbatimFrame(n, blockSize) { ch, i -> (n * 31 + i * 7 + ch) and 0xFFFF } },
-            totalSamples = 0,
-        )
-        FlacFixtures.setTotalSamples(bytes, totalSamples ?: (frames.toLong() * blockSize))
-        return bytes
-    }
+    private fun largeFlac(totalSamples: Long?): ByteArray =
+        FlacFixtures.verbatimStream(frames, blockSize, totalSamples ?: (frames.toLong() * blockSize))
 
     private fun assertReadAllocatesAboutPcmSize(bytes: ByteArray) {
         AudioFileReader.read(bytes) // warm up class loading and JIT

@@ -158,6 +158,13 @@ internal object FlacFixtures {
         return frame
     }
 
+    /** [frames] [verbatimFrame]s of [blockSize] samples, numbered from 0, holding a fixed ramp pattern. */
+    fun verbatimStream(frames: Int, blockSize: Int = 4096, totalSamples: Long = frames.toLong() * blockSize): ByteArray =
+        stream(
+            List(frames) { n -> verbatimFrame(n, blockSize) { ch, i -> (n * 31 + i * 7 + ch) and 0xFFFF } },
+            totalSamples,
+        )
+
     /** Concatenation of chunked decoder output. */
     fun FlacDecoder.Result.pcmBytes(): ByteArray {
         val out = ByteArray(sizeInBytes.toInt())
