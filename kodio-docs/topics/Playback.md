@@ -57,6 +57,16 @@ player.use { p ->
 }
 ```
 
+## Playing long files {id="long-files"}
+
+To play a file without decoding all of it first, stream it: `AudioFileReader.stream()` returns an `AudioFlow` that `Kodio.play()` and `Player.loadAudioFlow()` accept.
+
+```kotlin
+Kodio.play(AudioFileReader(Path("album.flac")).stream())
+```
+
+See [Streaming for playback](File-IO.md#streaming) for the details and a current limit on files above 64 MB of PCM.
+
 ## Output device selection {id="device"}
 
 Play audio to a specific output device (headphones, speakers, etc.):

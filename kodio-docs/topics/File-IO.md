@@ -4,7 +4,7 @@
 <primary-label ref="core"/>
 
 <tldr>
-<p><b>Save and load audio files</b> with <code>recording.saveAs()</code> and <code>AudioRecording.fromFile()</code> / <code>fromBytes()</code> / <code>fromSource()</code>. Read tags with <code>AudioFileReader.readMetadata()</code>.</p>
+<p><b>Save and load audio files</b> with <code>recording.saveAs()</code> and <code>AudioRecording.fromFile()</code> / <code>fromBytes()</code> / <code>fromSource()</code>. Play long files without decoding them first with <code>AudioFileReader.stream()</code>. Read tags with <code>AudioFileReader.readMetadata()</code>.</p>
 </tldr>
 
 Kodio supports reading and writing audio files in common container formats. The API works across all Kotlin Multiplatform targets, including platforms without filesystem access.
@@ -116,6 +116,37 @@ val recording = AudioRecording.fromSource(source, fileName = "upload.mp3")
 // or: AudioRecording.fromSource(source, AudioFileFormat.Wav)
 ```
 
+## Streaming for playback {id="streaming"}
+
+`fromFile()` and the other loaders decode the whole file into memory before you can play it: about 10 MB per minute of CD-quality audio, and some seconds of decoding for an album-length FLAC. To play a long file, stream it instead. `AudioFileReader.stream()` returns an `AudioFlow` that decodes the file chunk by chunk (about 100 ms each) while the player consumes it:
+
+```kotlin
+// From a file (JVM, macOS, iOS)
+val audio = AudioFileReader(Path("album.flac")).stream()
+Kodio.play(audio)
+
+// From bytes, e.g. Compose resources: the PCM is never held whole
+val player = Kodio.player()
+player.loadAudioFlow(AudioFileReader.stream(Res.readBytes("files/song.flac"), fileName = "song.flac"))
+player.start()
+
+// From a Source (e.g. Android ContentResolver): can be collected once
+val source = contentResolver.openInputStream(uri)!!.asSource().buffered()
+val once = AudioFileReader.stream(source, fileName = "upload.flac")
+```
+
+- `stream()` reads only the header, so `audio.format` is known at once and a file that is not valid audio fails right there with an `AudioFileReadError`. Like `read()`, it blocks while doing so; call it off the main thread.
+- Decoding runs on a background dispatcher as the flow is collected. The path and byte-array flows are cold: each collection (for example play again after stop) decodes from the start, and the path flow reopens the file and closes it when the collection ends, fails or is cancelled. The `Source` flow owns its source, closes it the same way, and throws `IllegalStateException` if collected a second time.
+- `audio.knownByteCount` is the PCM length the FLAC header announces, or `null` if the header does not say. It is a hint: a damaged file can decode to a different length.
+- Damaged frames are concealed exactly as in `read()`. Errors (a format change mid-stream, a file that is mostly damaged) are thrown from the flow after the audio before them; a player then plays that audio and ends in `State.Error`.
+- FLAC streams. Other formats are decoded whole by `stream()`, and the flow emits the result.
+
+> **Long files and the player buffer:** a player keeps at most `PlaybackBufferConfig.maxBytes` (64 MB) or `maxDuration` (60 s) of PCM by default, and does not yet make the decoder wait while that buffer is full. Until this is fixed in the playback transport, a streamed file whose PCM exceeds 64 MB in the player's output format (or, when the header gives no length, 60 s) plays only its last part.
+>
+{style="warning"}
+
+`AudioFileReader(path).read()` also decodes FLAC straight from the file, so it holds only the decoded PCM in memory, not the file as well.
+
 ## Metadata {id="metadata"}
 
 See [Audio File Metadata](Metadata.md) for `AudioFileReader.readMetadata()` and `AudioTags`.
@@ -157,8 +188,8 @@ try {
 
 | Platform | Recommended method | Notes |
 |----------|-------------------|-------|
-| Compose Multiplatform | `fromBytes(Res.readBytes(...), fileName = ...)` | Works everywhere |
-| JVM / Desktop | `fromFile(Path(...))` | Direct filesystem access |
+| Compose Multiplatform | `fromBytes(Res.readBytes(...), fileName = ...)` | Works everywhere; `AudioFileReader.stream(bytes)` to play long files |
+| JVM / Desktop | `fromFile(Path(...))` | Direct filesystem access; `AudioFileReader(path).stream()` to play long files |
 | Android | `fromSource(...)` or `fromBytes(...)` | Use ContentResolver for user-selected files |
 | iOS / macOS | `fromFile(Path(...))` or `fromBytes(...)` | Filesystem or bundled resources |
 | Web (JS / Wasm) | `fromBytes(...)` | No filesystem; use fetch or bundled assets |

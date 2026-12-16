@@ -1,6 +1,9 @@
 package space.kodio.core.io.files.flac
 
 import java.io.File
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.io.Buffer
 import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -108,6 +111,50 @@ class FlacConformanceTest {
             println("FLAC test suite $folder: $passed/${files.size} as expected")
         }
         if (failures.isNotEmpty()) fail(failures.joinToString("\n"))
+    }
+
+    /**
+     * Streaming must decode every vector exactly like [AudioFileReader.read]: same PCM, or the
+     * same error (thrown by `stream()` for a bad header, else from the flow). Also through a
+     * 4 KiB initial window, so frames straddle refills and the window grows.
+     */
+    @Test
+    fun streamingMatchesWholeFileDecode() {
+        val files = bundled.map { "$it.flac" to loadResource("$it.flac") } + officialSuiteFiles()
+        val failures = files.mapNotNull { (name, bytes) -> checkStreamingMatches(name, bytes) }
+        println("FLAC streaming: ${files.size - failures.size}/${files.size} match the whole-file decode")
+        if (failures.isNotEmpty()) fail(failures.joinToString("\n"))
+    }
+
+    private fun officialSuiteFiles(): List<Pair<String, ByteArray>> {
+        val subset = System.getenv("KODIO_FLAC_TEST_FILES")?.let(::File) ?: return emptyList()
+        return listOf(subset, File(subset.parentFile, "faulty"), File(subset.parentFile, "uncommon")).flatMap { dir ->
+            dir.listFiles { f -> f.extension == "flac" }.orEmpty().sortedBy { it.name }.map { "${dir.name}/${it.name}" to it.readBytes() }
+        }
+    }
+
+    private fun outcome(block: () -> ByteArray): String = try {
+        val pcm = block()
+        "${pcm.size} bytes, md5 ${MessageDigest.getInstance("MD5").digest(pcm).joinToString("") { "%02x".format(it) }}"
+    } catch (e: AudioFileReadError) {
+        "${e::class.simpleName}: ${e.message}"
+    }
+
+    private fun checkStreamingMatches(name: String, bytes: ByteArray): String? {
+        val expected = outcome { AudioFileReader.read(bytes).toByteArray() }
+        val streamed = outcome {
+            runBlocking { AudioFileReader.stream(bytes).toList() }.fold(ByteArray(0)) { acc, c -> acc + c }
+        }
+        if (streamed != expected) return "$name: stream() gave $streamed, read() gave $expected"
+        if (!isFlacMagic(bytes)) return null // not detected as FLAC: the decoder below skips detection
+        val smallWindow = outcome {
+            val source = Buffer().apply { write(bytes) }
+            val decoder = openFlacStream(source, { 4096 }, windowBytes = 4096)
+            val out = java.io.ByteArrayOutputStream()
+            while (true) out.write(decoder.nextChunk() ?: break)
+            out.toByteArray()
+        }
+        return if (smallWindow == expected) null else "$name: 4 KiB window gave $smallWindow, read() gave $expected"
     }
 
     private inline fun <reified E : AudioFileReadError> checkRejected(name: String, bytes: ByteArray): String? = try {

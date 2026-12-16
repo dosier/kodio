@@ -45,10 +45,38 @@ internal interface AudioFileCodec {
      */
     fun readMetadataBytes(bytes: ByteArray): AudioFileMetadata = readMetadata(Buffer().apply { write(bytes) })
     fun encode(from: AudioSource, to: Sink)
+
+    /**
+     * Reads the header from [source] (positioned at the start of the file) and returns a decoder
+     * that reads the rest chunk by chunk, or null if this codec only decodes whole files (callers
+     * then fall back to [decodeBytes]). [chunkBytes] picks the target chunk size for the decoded
+     * format. The decoder reads [source] but never closes it.
+     *
+     * @throws AudioFileReadError if the header is invalid or unsupported.
+     */
+    fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder? = null
 }
 
 /** Decoded PCM in [format], split into [chunks] that the receiver takes ownership of. */
 internal class DecodedPcm(val format: AudioFormat, val chunks: List<ByteArray>)
+
+/** Decodes a file chunk by chunk; see [AudioFileCodec.openStream]. Not thread-safe. */
+internal interface StreamingPcmDecoder {
+    /** PCM layout of every chunk. */
+    val format: AudioFormat
+
+    /** PCM bytes the header announces, or null if unknown. A hint: the decoded length may differ. */
+    val expectedByteCount: Long?
+
+    /**
+     * Returns the next chunk of PCM in [format] (whole sample frames; the caller owns the array),
+     * or null at the end. Blocks while reading the source.
+     *
+     * @throws AudioFileReadError if the data is invalid or unsupported. Errors of the source
+     *   propagate as they are.
+     */
+    fun nextChunk(): ByteArray?
+}
 
 internal object AudioFileCodecs {
     val all: List<AudioFileCodec> = listOf(WavCodec, AiffCodec, AuCodec, Mp3Codec, FlacCodec)

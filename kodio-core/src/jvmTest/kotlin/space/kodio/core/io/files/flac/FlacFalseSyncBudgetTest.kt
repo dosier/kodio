@@ -7,6 +7,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
+import kotlinx.io.Buffer
 import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
 
 /**
@@ -36,6 +37,16 @@ class FlacFalseSyncBudgetTest {
         val (pcm, took) = measureTimedValue { FlacDecoder.decode(bytes).pcmBytes() }
         assertContentEquals(clean, pcm)
         assertTrue(took < 5.seconds, "whole-array decode took $took")
+
+        val (streamed, streamTook) = measureTimedValue {
+            val source = Buffer().apply { write(bytes) }
+            val decoder = FlacStreamDecoder.open(source, readFlacStreamHeader(source), chunkBytes = 1 shl 16)
+            val out = java.io.ByteArrayOutputStream()
+            while (true) out.write(decoder.nextChunk() ?: break)
+            out.toByteArray()
+        }
+        assertContentEquals(clean, streamed)
+        assertTrue(streamTook < 5.seconds, "streaming decode took $streamTook")
     }
 
     /**
@@ -69,5 +80,14 @@ class FlacFalseSyncBudgetTest {
             repeat(5) { assertFailsWith<FlacFormatException> { FlacDecoder.decode(bytes) } }
         }
         assertTrue(took < 2.seconds, "five whole-array decodes took $took")
+
+        val streamTook = measureTime {
+            repeat(5) {
+                val source = Buffer().apply { write(bytes) }
+                val decoder = FlacStreamDecoder.open(source, readFlacStreamHeader(source), chunkBytes = 1 shl 16)
+                assertFailsWith<FlacFormatException> { while (decoder.nextChunk() != null) Unit }
+            }
+        }
+        assertTrue(streamTook < 2.seconds, "five streaming decodes took $streamTook")
     }
 }

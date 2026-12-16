@@ -18,6 +18,7 @@ import space.kodio.core.transport.bytesForDuration
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -349,6 +350,36 @@ class TransportPlaybackSessionTest {
                 }
             }
         }
+        session.release()
+    }
+
+    /**
+     * A streamed FLAC file plays from offset 0 to its end. Kept far below
+     * [PlaybackBufferConfig.maxBytes]: until the transport makes ingest wait for space, a longer
+     * flow keeps only its last part.
+     */
+    @Test
+    fun streamedFlac_playsEveryByteFromStart() = runRealTimeTest {
+        val flac = space.kodio.core.io.files.flac.FlacFixtures.multiFrameTiny(100) // 2 s, 64 KB of PCM
+        val expected = space.kodio.core.io.files.AudioFileReader.read(flac).toByteArray()
+        val audio = space.kodio.core.io.files.AudioFileReader.stream(flac)
+        assertEquals(expected.size.toLong(), audio.knownByteCount)
+
+        val session = FakeTransportSession()
+        session.load(audio)
+        session.play()
+        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+
+        val writes = session.sink.writes
+        assertEquals(0L, writes.first().mediaByteOffset)
+        var offset = 0L
+        val played = ByteArray(writes.sumOf { it.bytes.size })
+        for (w in writes) {
+            assertEquals(offset, w.mediaByteOffset, "writes must be contiguous")
+            w.bytes.copyInto(played, offset.toInt())
+            offset += w.bytes.size
+        }
+        assertContentEquals(expected, played)
         session.release()
     }
 }

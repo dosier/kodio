@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import space.kodio.core.io.files.AudioFileReader
 
-/** Allocation budget of the whole-file FLAC decode path (JVM only: needs the thread MXBean). */
+/** Allocation budget of the FLAC decode paths (JVM only: needs the thread MXBean). */
 class FlacMemoryTest {
 
     private val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
@@ -45,5 +45,23 @@ class FlacMemoryTest {
     @Test
     fun unknownTotalSamplesDoesNotAddCopies() {
         assertReadAllocatesAboutPcmSize(largeFlac(totalSamples = 0))
+    }
+
+    @Test
+    fun readFromFileDoesNotHoldTheFile() {
+        // The FLAC is about as large as its PCM (VERBATIM frames): reading it whole first would
+        // allocate about twice the PCM size.
+        val file = kotlin.io.path.createTempFile(suffix = ".flac").toFile()
+        try {
+            file.writeBytes(largeFlac(totalSamples = null))
+            val reader = AudioFileReader(kotlinx.io.files.Path(file.path))
+            reader.read() // warm up
+            var size = 0L
+            val allocated = allocatedBytes { size = reader.read().sizeInBytes }
+            println("FLAC read(path): allocated $allocated bytes for $size bytes of PCM from a ${file.length()}-byte file")
+            assertTrue(allocated < size * 6 / 5, "AudioFileReader(path).read allocated $allocated bytes for $size bytes of PCM")
+        } finally {
+            file.delete()
+        }
     }
 }

@@ -15,6 +15,7 @@ import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.DecodedPcm
+import space.kodio.core.io.files.StreamingPcmDecoder
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.metadata.vorbisCommentsToTags
@@ -31,35 +32,67 @@ internal fun readFlacMetadata(source: Source): AudioFileMetadata = readFlacMetad
 
 /** Decodes a whole FLAC file; the PCM chunks come straight from [FlacDecoder], uncopied. */
 internal fun decodeFlacToPcm(bytes: ByteArray): DecodedPcm {
-    val decoded = try {
+    val decoded = flacErrors {
         val header = parseFlacStreamHeader(bytes)
         // Reject >2 channels before spending time decoding: Kodio's Channels is mono/stereo only.
         channelsFor(header.streamInfo.channels)
         FlacDecoder.decode(bytes, header)
-    } catch (e: FlacFormatException) {
-        throw AudioFileReadError.InvalidFile("Failed to decode FLAC: ${e.message}", e)
-    } catch (e: FlacFormatChangeException) {
-        throw AudioFileReadError.UnsupportedFormat("Unsupported FLAC stream: ${e.message}", e)
     }
-    val format = AudioFormat(
-        sampleRate = decoded.sampleRate,
-        channels = channelsFor(decoded.channels),
-        encoding = SampleEncoding.PcmInt(
-            bitDepth = when (decoded.bitsPerSample) {
-                16 -> IntBitDepth.Sixteen
-                24 -> IntBitDepth.TwentyFour
-                else -> IntBitDepth.ThirtyTwo
-            },
-            endianness = Endianness.Little,
-            layout = SampleLayout.Interleaved,
-            signed = true,
-        ),
-    )
+    val format = pcmFormat(decoded.sampleRate, decoded.channels, decoded.bitsPerSample)
     logger.info {
         "Decoded FLAC: ${decoded.sizeInBytes} PCM bytes, ${format.sampleRate}Hz ${format.channels}"
     }
     return DecodedPcm(format, decoded.chunks)
 }
+
+/**
+ * Reads the FLAC header from [source] and returns a decoder for the frames that follow; see
+ * [space.kodio.core.io.files.AudioFileCodec.openStream]. [windowBytes] overrides the initial
+ * input window (tests).
+ */
+internal fun openFlacStream(
+    source: Source,
+    chunkBytes: (AudioFormat) -> Int,
+    windowBytes: Int = 0,
+): StreamingPcmDecoder {
+    val header = flacErrors { readFlacStreamHeader(source) }
+    val info = header.streamInfo
+    val format = pcmFormat(info.sampleRate, info.channels, FlacDecoder.outputBitsFor(info.bitsPerSample))
+    val decoder = FlacStreamDecoder.open(source, header, chunkBytes(format), windowBytes)
+    return FlacPcmStream(decoder, format)
+}
+
+private class FlacPcmStream(private val decoder: FlacStreamDecoder, override val format: AudioFormat) : StreamingPcmDecoder {
+    override val expectedByteCount: Long? =
+        decoder.header.streamInfo.totalSamples.takeIf { it > 0 }?.let { it * decoder.frameBytes }
+
+    override fun nextChunk(): ByteArray? = flacErrors { decoder.nextChunk() }
+}
+
+/** Maps decoder exceptions to the public [AudioFileReadError]s. */
+private inline fun <T> flacErrors(block: () -> T): T = try {
+    block()
+} catch (e: FlacFormatException) {
+    throw AudioFileReadError.InvalidFile("Failed to decode FLAC: ${e.message}", e)
+} catch (e: FlacFormatChangeException) {
+    throw AudioFileReadError.UnsupportedFormat("Unsupported FLAC stream: ${e.message}", e)
+}
+
+/** Interleaved signed little-endian PCM as [FlacDecoder] writes it. */
+private fun pcmFormat(sampleRate: Int, channels: Int, bitsPerSample: Int): AudioFormat = AudioFormat(
+    sampleRate = sampleRate,
+    channels = channelsFor(channels),
+    encoding = SampleEncoding.PcmInt(
+        bitDepth = when (bitsPerSample) {
+            16 -> IntBitDepth.Sixteen
+            24 -> IntBitDepth.TwentyFour
+            else -> IntBitDepth.ThirtyTwo
+        },
+        endianness = Endianness.Little,
+        layout = SampleLayout.Interleaved,
+        signed = true,
+    ),
+)
 
 internal fun readFlacMetadataBytes(bytes: ByteArray): AudioFileMetadata {
     val header = try {

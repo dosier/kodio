@@ -1,5 +1,9 @@
 package space.kodio.core.io.files.flac
 
+import kotlinx.io.Buffer
+import kotlinx.io.Source
+import kotlinx.io.readByteArray
+
 /**
  * Parsed FLAC STREAMINFO block (RFC 9639 §8.2).
  *
@@ -101,6 +105,52 @@ internal fun parseFlacStreamHeader(bytes: ByteArray): FlacStreamHeader {
         comments = comments,
         firstFrameOffset = pos,
     )
+}
+
+/**
+ * Reads everything before the first audio frame from [source] (positioned at the start of the
+ * file) and parses it with [parseFlacStreamHeader], so both entry points accept and reject the
+ * same files. Afterwards [source] is positioned at the first frame. Only the header is held in
+ * memory (embedded pictures included).
+ */
+internal fun readFlacStreamHeader(source: Source): FlacStreamHeader {
+    val head = Buffer()
+
+    /** Grows [head] to [total] bytes; false if [source] ends first (it then holds all that was left). */
+    fun fill(total: Long): Boolean {
+        val missing = total - head.size
+        if (missing <= 0) return true
+        if (source.request(missing)) {
+            source.readTo(head, missing)
+            return true
+        }
+        source.transferTo(head)
+        return false
+    }
+
+    fun byteAt(index: Long): Int = head[index].toInt() and 0xFF
+
+    // Mirrors findFlacMarker and the block loop of parseFlacStreamHeader, reading only as far as
+    // the parser will look. Anything malformed stops early and fails in the parser.
+    var pos = 0L
+    if (fill(10) && byteAt(0) == 'I'.code && byteAt(1) == 'D'.code && byteAt(2) == '3'.code) {
+        val size = ((byteAt(6) and 0x7F) shl 21) or ((byteAt(7) and 0x7F) shl 14) or
+            ((byteAt(8) and 0x7F) shl 7) or (byteAt(9) and 0x7F)
+        pos = 10L + size + if (byteAt(5) and 0x10 != 0) 10 else 0
+    }
+    if (fill(pos + FLAC_MAGIC.size) && FLAC_MAGIC.indices.all { byteAt(pos + it) == (FLAC_MAGIC[it].toInt() and 0xFF) }) {
+        pos += FLAC_MAGIC.size
+        var first = true
+        while (fill(pos + 4)) {
+            val blockHeader = byteAt(pos)
+            val type = blockHeader and 0x7F
+            val length = (byteAt(pos + 1) shl 16) or (byteAt(pos + 2) shl 8) or byteAt(pos + 3)
+            pos += 4 + length
+            if (!fill(pos) || blockHeader and 0x80 != 0 || type == 127 || (first && type != BLOCK_STREAMINFO)) break
+            first = false
+        }
+    }
+    return parseFlacStreamHeader(head.readByteArray())
 }
 
 private fun parseStreamInfo(bytes: ByteArray, offset: Int): FlacStreamInfo {
