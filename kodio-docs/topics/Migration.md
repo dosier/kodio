@@ -68,6 +68,13 @@ None of these link a microphone API on iOS.
 
 - Web: `Kodio.listOutputDevices()` no longer asks for the microphone permission
   and returns an empty list until the page holds it.
+- Long audio with a known length (over 64 MB of PCM after conversion, about 3
+  minutes of 48 kHz stereo) now plays in full instead of only its last
+  minute. Decoding is paced by playback, seeking back is limited to about 30
+  seconds behind the play position (a seek further back returns
+  `SeekResult.Unsupported`), and playing again after `Finished` collects the
+  `AudioFlow` again, so a flow that can be collected only once cannot replay.
+  Shorter audio is unchanged. See [Seeking and long audio](Playback.md#seeking).
 
 ## 0.2.x to 0.3.0 {id="0-2-x-to-0-3-0"}
 

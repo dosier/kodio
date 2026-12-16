@@ -97,6 +97,15 @@ fun RecordAndPlay() {
 }
 ```
 
+## Seeking {id="seeking"}
+
+`playerState.seekTo(progress)` takes a fraction of the recording (`0f..1f`), for
+example from a slider or `AudioWaveform`'s `onProgressChange`. Audio longer than
+the playback buffer (about 3 minutes of 48 kHz stereo) can only be sought back
+about 30 seconds behind the play position. A seek further back is rejected:
+playback continues where it was and `progress` snaps back to it. See
+[Seeking and long audio](Playback.md#seeking).
+
 ## Error handling {id="errors"}
 
 Handle playback errors:
@@ -195,6 +204,7 @@ fun CompletePlayer(recording: AudioRecording) {
 <def title="pause()">Pause playback.</def>
 <def title="stop()">Stop playback and reset to beginning.</def>
 <def title="toggle()">Play if stopped/paused, pause if playing.</def>
+<def title="seekTo(progress)">Seek to a fraction (<code>0f..1f</code>) of the recording; see <a href="#seeking">Seeking</a>.</def>
 <def title="clearError()">Clear the current error state.</def>
 </deflist>
 

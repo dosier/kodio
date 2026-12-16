@@ -10,7 +10,11 @@ import kotlin.time.Duration
  * [space.kodio.core.AudioFlow.knownByteCount].
  */
 internal sealed class PlaybackBufferMode {
-    /** Sliding window; append always accepts and may evict the oldest prefix. */
+    /**
+     * Sliding window of [capacityBytes]. The buffer itself always accepts and may
+     * evict the oldest prefix; [TransportController] decides whether ingest waits
+     * for the reader first (known-finite content) or evicts (live content).
+     */
     data class Ring(val capacityBytes: Long) : PlaybackBufferMode()
 
     /** Grows toward EOS; [reserveBytes] is a hint (may grow past an under-estimate). */
@@ -20,9 +24,12 @@ internal sealed class PlaybackBufferMode {
 /**
  * Normative retention decision (plan Phase 0):
  *
- * - unbounded (`knownByteCount == null`) → ring
+ * - unbounded (`knownByteCount == null`) → ring; ingest evicts the oldest
+ *   audio and never waits (a live source must not be slowed down)
  * - finite and `knownByteCount <= maxBytes` → growable
- * - finite over cap → ring (limited seek-back; no full-file materialize)
+ * - finite over cap → ring with backpressure: ingest suspends until playback
+ *   frees space, so every byte plays from offset 0 (limited seek-back; no
+ *   full-file materialize)
  */
 internal fun resolvePlaybackBufferMode(
     knownByteCount: Long?,
