@@ -223,12 +223,15 @@ internal class TransportController(
             finishedAtomic.store(false)
             sink.flush(epoch)
             signalSpaceFreed()
-            logger.debug { "applySeek cursor=$target epoch=$epoch" }
+            logger.debug { "seek applied cursor=$target epoch=$epoch" }
         }
         return result
     }
 
-    /** Called under [spaceLock]. Stores the cursor when the seek is accepted. */
+    /**
+     * Called under [spaceLock]. Stores the cursor when the seek is accepted;
+     * [seekTo] then bumps the epoch and flushes.
+     */
     private fun decideSeek(position: Duration, target: Long, bpf: Int): SeekResult {
         val range = buffer.bufferedRange
         val writePos = buffer.writePosition
@@ -250,21 +253,16 @@ internal class TransportController(
         }
 
         when {
-            target < writePos -> {
-                // Inside retained data (or at 0 on empty growable before first append).
-                applySeek(target)
-                return SeekResult.Applied
-            }
-            target == writePos && writePos == 0L -> {
-                // Seek to start before any ingest.
-                applySeek(0L)
+            target < writePos || target == 0L -> {
+                // Inside retained data, or the start (also before any ingest).
+                readCursorAtomic.store(target)
                 return SeekResult.Applied
             }
             knownByteCount != null -> {
                 val expectedEnd = frameAlignDown(knownByteCount, bpf)
                 if (target <= expectedEnd) {
                     // Pending cursor: wait for ingest (same path as underrun).
-                    applySeek(target)
+                    readCursorAtomic.store(target)
                     logger.debug {
                         "seekTo($position) -> Applied pending cursor=$target writePos=$writePos"
                     }
@@ -352,11 +350,6 @@ internal class TransportController(
             total += n
         }
         return total
-    }
-
-    /** Under [spaceLock]: only stores the cursor; [seekTo] bumps the epoch and flushes. */
-    private fun applySeek(target: Long) {
-        readCursorAtomic.store(target)
     }
 
     private fun clampCursorIfEvicted() {
