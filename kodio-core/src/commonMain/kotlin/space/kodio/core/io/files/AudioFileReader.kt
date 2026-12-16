@@ -37,8 +37,8 @@ class AudioFileReader(
     /**
      * Reads the audio file and returns an [AudioRecording].
      *
-     * FLAC is decoded straight from the file, so only the decoded PCM is held in memory, not
-     * the file as well.
+     * FLAC, and MP3 with a Xing/LAME or VBRI header, are decoded straight from the file, so only
+     * the decoded PCM is held in memory, not the file as well.
      *
      * @throws AudioFileReadError.InvalidFile if the file is not a valid audio file.
      * @throws AudioFileReadError.UnsupportedFormat if the audio encoding is not supported.
@@ -73,8 +73,10 @@ class AudioFileReader(
      * thrown from the flow, after the chunks before it were emitted; a player then ends in
      * `AudioPlaybackSession.State.Error`.
      *
-     * FLAC streams this way. Other formats are decoded whole by this call, and the flow then
-     * emits the decoded recording ([AudioRecording.asAudioFlow]).
+     * FLAC streams this way, and so does MP3 with a Xing/LAME or VBRI header (most encoders write
+     * one; its frame count gives the length). Other formats, and MP3 without such a header, are
+     * decoded whole by this call, and the flow then emits the decoded recording
+     * ([AudioRecording.asAudioFlow]).
      *
      * **Long files:** the player's transport buffer holds at most `PlaybackBufferConfig.maxBytes`
      * (64 MB) or `maxDuration` (60 s) of PCM by default, and does not yet make the decoder wait

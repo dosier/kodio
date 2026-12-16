@@ -92,7 +92,7 @@ class Mp3CodecTest {
 
     @Test
     fun decode_producesNonEmptyPcm() {
-        val source = decodeMp3Bytes(fixtureMp3())
+        val source = readMp3(Buffer().apply { write(fixtureMp3()) })
         assertEquals(44100, source.format.sampleRate)
         assertEquals(Channels.Mono, source.format.channels)
         val enc = source.format.encoding
@@ -128,7 +128,7 @@ class Mp3CodecTest {
 
     @Test
     fun encode_throwsUnsupportedFormat() {
-        val source = decodeMp3Bytes(fixtureMp3())
+        val source = readMp3(Buffer().apply { write(fixtureMp3()) })
         assertFailsWith<AudioFileWriteError.UnsupportedFormat> {
             Mp3Codec.encode(source, Buffer())
         }

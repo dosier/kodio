@@ -1,8 +1,10 @@
 package space.kodio.core.io.files.mp3
 
 import kotlinx.io.Buffer
+import kotlinx.io.IOException
 import kotlinx.io.Source
 import kotlinx.io.readByteArray
+import kotlinx.io.readTo
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import space.kodio.core.AudioFormat
@@ -14,9 +16,13 @@ import space.kodio.core.SampleLayout
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
+import space.kodio.core.io.files.DecodedPcm
+import space.kodio.core.io.files.StreamingPcmDecoder
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
+import space.kodio.core.io.files.mp3.id3.ID3V2_HEADER_SIZE
 import space.kodio.core.io.files.mp3.id3.Id3Parser
+import space.kodio.core.io.files.mp3.id3.readSyncsafeInt
 import space.kodio.core.util.namedLogger
 
 private val logger = namedLogger("AudioMp3")
@@ -28,10 +34,12 @@ private val Pcm16Le = SampleEncoding.PcmInt(
     signed = true,
 )
 
-/** Cold path: kotlinx-io [Source] → bytes, then [ByteArray] decode (see [Mp3Decoder]). */
+/** Decodes the rest of [source] frame by frame, without holding the input whole. */
 internal fun readMp3(source: Source): AudioSource {
-    val bytes = source.readByteArray()
-    return decodeMp3Bytes(bytes)
+    val stream = streamMp3(source, { WHOLE_CHUNK_BYTES }, expectedByteCount = null)
+    val pcm = Buffer()
+    while (true) pcm.write(stream.nextChunk() ?: break)
+    return AudioSource.of(stream.format, pcm)
 }
 
 /** Cold path: kotlinx-io [Source] → bytes for ID3 / Xing / frame-header metadata. */
@@ -40,23 +48,105 @@ internal fun readMp3Metadata(source: Source): AudioFileMetadata {
     return readMp3MetadataBytes(bytes)
 }
 
-internal fun decodeMp3Bytes(bytes: ByteArray): AudioSource {
-    try {
-        val decoded = Mp3Decoder.decode(bytes)
-        val format = AudioFormat(
-            sampleRate = decoded.sampleRate,
-            channels = Channels.fromInt(decoded.channels),
-            encoding = Pcm16Le,
-        )
-        logger.info {
-            "Decoded MP3: ${decoded.pcm.size} PCM bytes, ${format.sampleRate}Hz ${format.channels}"
+/** Decodes a whole MP3 file in place; the PCM chunks come straight from [Mp3StreamDecoder]. */
+internal fun decodeMp3ToPcm(bytes: ByteArray): DecodedPcm = mp3Errors {
+    val decoder = Mp3StreamDecoder.of(bytes) { _, _ -> WHOLE_CHUNK_BYTES }
+    val chunks = ArrayList<ByteArray>()
+    while (true) chunks += decoder.nextChunk() ?: break
+    val format = pcmFormat(decoder.sampleRate, decoder.channels)
+    logger.info { "Decoded MP3: ${decoder.sizeInBytes} PCM bytes, ${format.sampleRate}Hz ${format.channels}" }
+    DecodedPcm(format, chunks)
+}
+
+/**
+ * Opens [source] for streaming if its first frame carries a Xing/LAME or VBRI header with a frame
+ * count, else returns null and leaves [source] unread; see
+ * [space.kodio.core.io.files.AudioFileCodec.openStream].
+ *
+ * Without that count the decoded length is unknown until the end, and a player keeps at most
+ * `PlaybackBufferConfig.maxDuration` (60 s) of a stream of unknown length, so such files are
+ * decoded whole, which gives the length.
+ */
+internal fun openMp3Stream(source: Source, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder? {
+    val expected = announcedPcmBytes(source.peek()) ?: return null
+    return streamMp3(source, chunkBytes, expected)
+}
+
+/**
+ * Reads [source] up to the first decoded frame and returns a decoder for the rest.
+ * [windowBytes] overrides the input window (tests).
+ */
+internal fun streamMp3(
+    source: Source,
+    chunkBytes: (AudioFormat) -> Int,
+    expectedByteCount: Long?,
+    windowBytes: Int = 0,
+): StreamingPcmDecoder = mp3Errors {
+    val decoder = Mp3StreamDecoder.open(source, { rate, channels -> chunkBytes(pcmFormat(rate, channels)) }, windowBytes)
+    Mp3PcmStream(decoder, pcmFormat(decoder.sampleRate, decoder.channels), expectedByteCount)
+}
+
+/** Bytes of the first-frame probe for a Xing/VBRI header, after any ID3v2 tag. */
+private const val XING_PROBE_BYTES = 16 shl 10
+
+/**
+ * PCM bytes that the Xing/LAME or VBRI header of the first frame announces, or null without one.
+ * Reads from [peek] (a peek of the source). The header frame itself decodes too (as silence),
+ * hence the extra frame. A hint: the header can be wrong, for example in a cut download.
+ */
+private fun announcedPcmBytes(peek: Source): Long? {
+    if (peek.request(ID3V2_HEADER_SIZE.toLong())) {
+        val head = ByteArray(ID3V2_HEADER_SIZE)
+        peek.peek().readTo(head)
+        if (head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()) {
+            val tagBytes = ID3V2_HEADER_SIZE + readSyncsafeInt(head, 6).toLong()
+            if (!peek.request(tagBytes)) return null
+            peek.skip(tagBytes)
         }
-        return AudioSource.of(format, Buffer().apply { write(decoded.pcm) })
-    } catch (e: AudioFileReadError) {
-        throw e
-    } catch (e: Exception) {
-        throw AudioFileReadError.InvalidFile("Failed to decode MP3: ${e.message}", e)
     }
+    val prefix = ByteArray(XING_PROBE_BYTES)
+    var size = 0
+    while (size < prefix.size) {
+        val n = peek.readAtMostTo(prefix, size, prefix.size)
+        if (n < 0) break
+        size += n
+    }
+    val probe = prefix.copyOf(size)
+    val (offset, header) = Mp3FrameHeader.findFirst(probe) ?: return null
+    if (header.layer != 3) return null
+    val frames = Mp3XingHeader.tryParse(probe, offset, header)?.frames?.takeIf { it > 0 } ?: return null
+    return (frames + 1L) * header.samplesPerFrame * header.channels * 2
+}
+
+private class Mp3PcmStream(
+    private val decoder: Mp3StreamDecoder,
+    override val format: AudioFormat,
+    override val expectedByteCount: Long?,
+) : StreamingPcmDecoder {
+    override fun nextChunk(): ByteArray? = mp3Errors { decoder.nextChunk() }
+}
+
+/** Target chunk size of whole-file decodes. */
+private const val WHOLE_CHUNK_BYTES = 1 shl 20
+
+private fun pcmFormat(sampleRate: Int, channels: Int) = AudioFormat(
+    sampleRate = sampleRate,
+    channels = Channels.fromInt(channels),
+    encoding = Pcm16Le,
+)
+
+/**
+ * Maps decoder failures to [AudioFileReadError.InvalidFile]. Errors of the source (an
+ * [IOException]) propagate as they are.
+ */
+private inline fun <T> mp3Errors(block: () -> T): T = try {
+    block()
+} catch (e: AudioFileReadError) {
+    throw e
+} catch (e: IOException) {
+    throw e
+} catch (e: Exception) {
+    throw AudioFileReadError.InvalidFile("Failed to decode MP3: ${e.message}", e)
 }
 
 internal fun readMp3MetadataBytes(bytes: ByteArray): AudioFileMetadata {

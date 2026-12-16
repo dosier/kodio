@@ -47,7 +47,7 @@ class Mp3ConformanceTest {
             val bit = loadResource("$name.bit")
             val ref = loadResource("$name.pcm")
             val result = try {
-                Mp3Decoder.decode(bit)
+                decodeMp3(bit)
             } catch (e: Exception) {
                 failures += "$name: ${e::class.simpleName}: ${e.message}"
                 continue
@@ -84,7 +84,7 @@ class Mp3ConformanceTest {
         for (name in isoSmokeVectors) {
             val bit = loadResource("$name.bit")
             val result = try {
-                Mp3Decoder.decode(bit)
+                decodeMp3(bit)
             } catch (e: Exception) {
                 failures += "$name: ${e::class.simpleName}: ${e.message}"
                 continue
@@ -113,12 +113,12 @@ class Mp3ConformanceTest {
 
     @Test
     fun lameCbrAndVbrFixturesHaveExpectedFormat() {
-        val cbr = Mp3Decoder.decode(loadResource("lame-tone128-cbr.mp3"))
+        val cbr = decodeMp3(loadResource("lame-tone128-cbr.mp3"))
         assertEquals(44100, cbr.sampleRate)
         assertEquals(1, cbr.channels)
         assertTrue(cbr.pcm.size >= 1152 * 2)
 
-        val vbr = Mp3Decoder.decode(loadResource("lame-stereo-vbr.mp3"))
+        val vbr = decodeMp3(loadResource("lame-stereo-vbr.mp3"))
         assertEquals(44100, vbr.sampleRate)
         assertEquals(2, vbr.channels)
         assertTrue(vbr.pcm.size >= 1152 * 4)
@@ -194,4 +194,17 @@ class Mp3ConformanceTest {
 
         data class Quad(val psnr: Double, val maxDiff: Int, val compared: Int, val offset: Int)
     }
+}
+
+private class DecodedMp3(val pcm: ByteArray, val sampleRate: Int, val channels: Int)
+
+private fun decodeMp3(bytes: ByteArray): DecodedMp3 {
+    val decoded = decodeMp3ToPcm(bytes)
+    val pcm = ByteArray(decoded.chunks.sumOf { it.size })
+    var at = 0
+    for (chunk in decoded.chunks) {
+        chunk.copyInto(pcm, at)
+        at += chunk.size
+    }
+    return DecodedMp3(pcm, decoded.format.sampleRate, decoded.format.channels.count)
 }

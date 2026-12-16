@@ -1,7 +1,7 @@
 package space.kodio.core.io.files.flac
 
 import kotlinx.io.Source
-import space.kodio.core.io.files.flac.FlacDecoder.ChunkedPcmWriter
+import space.kodio.core.io.files.ChunkedPcmWriter
 import space.kodio.core.io.files.flac.FlacDecoder.FlacDamage
 import space.kodio.core.io.files.flac.FlacDecoder.MAX_CONCEALED_FRAMES
 import space.kodio.core.io.files.flac.FlacDecoder.MAX_CONCEALED_LEAD

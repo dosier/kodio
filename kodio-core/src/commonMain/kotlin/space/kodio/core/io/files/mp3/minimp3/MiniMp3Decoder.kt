@@ -4,16 +4,14 @@
  */
 package space.kodio.core.io.files.mp3.minimp3
 
-import space.kodio.core.io.files.mp3.id3.excludeTrailingId3v1
-import space.kodio.core.io.files.mp3.id3.skipId3v2Tag
-
 /**
  * Frame decoder API mirroring minimp3's `mp3dec_decode_frame`.
  *
  * Hot path operates on [ByteArray] with integer offsets (frame scan, bit reservoir,
  * Huffman). kotlinx-io Source is used only at the file/codec boundary
- * (`readMp3` / `readMp3Metadata`); wrapping every bit read in a Source would add
- * sequential/copy overhead for random-access Layer III decode.
+ * ([space.kodio.core.io.files.mp3.Mp3StreamDecoder] reads it into a window, `readMp3Metadata`
+ * into an array); wrapping every bit read in a Source would add sequential/copy overhead for
+ * random-access Layer III decode.
  */
 internal object MiniMp3 {
     fun init(dec: Mp3dec) {
@@ -115,49 +113,25 @@ internal object MiniMp3 {
     }
 
     /**
-     * Decode an entire MP3 buffer to interleaved S16LE PCM bytes.
-     * Skips a leading ID3v2 tag and a trailing ID3v1 tag when present.
+     * Returns where [decodeFrame] with the same arguments would find its frame, relative to
+     * [mp3Off] ([mp3Bytes] if it finds none), without changing [dec]. Callers that decode from a
+     * window of a longer stream use it to check that the window holds enough data (see
+     * [space.kodio.core.io.files.mp3.Mp3StreamDecoder]).
      */
-    fun decodeAll(bytes: ByteArray): Triple<ByteArray, Int, Int> {
-        val start = skipId3v2Tag(bytes)
-        val end = excludeTrailingId3v1(bytes, start)
-        require(start < end) { "No MPEG audio frames found" }
-
-        val dec = Mp3dec()
-        init(dec)
-        val info = Mp3decFrameInfo()
-        val pcmFrame = ShortArray(MINIMP3_MAX_SAMPLES_PER_FRAME)
-        val out = ArrayList<Byte>((end - start) * 8)
-        var sampleRate = 0
-        var channels = 0
-        var offset = start
-        while (offset < end) {
-            val samples = decodeFrame(
-                dec = dec,
-                mp3 = bytes,
-                mp3Off = offset,
-                mp3Bytes = end - offset,
-                pcm = pcmFrame,
-                pcmOff = 0,
-                info = info,
-            )
-            if (info.frameBytes == 0) break
-            if (samples > 0) {
-                if (sampleRate == 0) {
-                    sampleRate = info.hz
-                    channels = info.channels
-                }
-                val n = samples * info.channels
-                for (s in 0 until n) {
-                    val v = pcmFrame[s].toInt()
-                    out.add((v and 0xFF).toByte())
-                    out.add(((v ushr 8) and 0xFF).toByte())
-                }
+    fun locateFrame(dec: Mp3dec, mp3: ByteArray, mp3Off: Int, mp3Bytes: Int): Int {
+        if (mp3Bytes > HDR_SIZE && (dec.header[0].toInt() and 0xFF) == 0xff &&
+            MiniMp3Header.hdrCompare(dec.header, 0, mp3, mp3Off)
+        ) {
+            val frameSize = MiniMp3Header.hdrFrameBytes(mp3, mp3Off, dec.freeFormatBytes) +
+                MiniMp3Header.hdrPadding(mp3, mp3Off)
+            // A zero size (free format not yet measured) falls through to the scan, as in decodeFrame.
+            if (frameSize != 0 && (frameSize == mp3Bytes ||
+                    (frameSize + HDR_SIZE <= mp3Bytes && MiniMp3Header.hdrCompare(mp3, mp3Off, mp3, mp3Off + frameSize)))
+            ) {
+                return 0
             }
-            offset += info.frameBytes
         }
-        check(out.isNotEmpty()) { "MP3 decode produced no PCM samples" }
-        check(sampleRate > 0 && channels in 1..2) { "invalid MP3 format hz=$sampleRate ch=$channels" }
-        return Triple(out.toByteArray(), sampleRate, channels)
+        // decodeFrame clears the decoder, free-format size included, before it scans.
+        return MiniMp3Header.findFrame(mp3, mp3Off, mp3Bytes, intArrayOf(0), IntArray(1))
     }
 }

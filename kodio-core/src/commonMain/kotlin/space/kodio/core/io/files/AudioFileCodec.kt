@@ -48,9 +48,9 @@ internal interface AudioFileCodec {
 
     /**
      * Reads the header from [source] (positioned at the start of the file) and returns a decoder
-     * that reads the rest chunk by chunk, or null if this codec only decodes whole files (callers
-     * then fall back to [decodeBytes]). [chunkBytes] picks the target chunk size for the decoded
-     * format. The decoder reads [source] but never closes it.
+     * that reads the rest chunk by chunk, or null if this codec decodes this file only whole
+     * (callers then fall back to [decodeBytes]); null leaves [source] unread. [chunkBytes] picks
+     * the target chunk size for the decoded format. The decoder reads [source] but never closes it.
      *
      * @throws AudioFileReadError if the header is invalid or unsupported.
      */
