@@ -10,7 +10,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertContentEquals
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
-import kotlinx.io.RawSource
+import space.kodio.core.io.files.FailingSource
+import space.kodio.core.io.files.concat
 import kotlinx.io.buffered
 import kotlinx.io.readByteArray
 import space.kodio.core.Channels
@@ -92,30 +93,6 @@ class Mp3CodecTest {
     @Test
     fun detect_recognizesMp3Bytes() {
         assertEquals(AudioFileFormat.Mp3, AudioFileFormat.detect(fixtureMp3()))
-    }
-
-    /** Serves [bytes] up to [failAt], then fails as a broken connection or device would. */
-    private class FailingSource(private val bytes: ByteArray, private val failAt: Int) : RawSource {
-        private var pos = 0
-        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
-            if (pos >= failAt) throw IOException("read failed at $pos")
-            val n = minOf(byteCount, (failAt - pos).toLong()).toInt()
-            sink.write(bytes, pos, pos + n)
-            pos += n
-            return n.toLong()
-        }
-
-        override fun close() {}
-    }
-
-    private fun concat(chunks: List<ByteArray>): ByteArray {
-        val out = ByteArray(chunks.sumOf { it.size })
-        var p = 0
-        for (c in chunks) {
-            c.copyInto(out, p)
-            p += c.size
-        }
-        return out
     }
 
     @Test

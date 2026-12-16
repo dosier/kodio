@@ -15,6 +15,8 @@ import space.kodio.core.SampleEncoding
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileReader
+import space.kodio.core.io.files.concat
+import space.kodio.core.io.files.testResource
 import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 
@@ -143,16 +145,14 @@ class FlacConformanceTest {
     private fun checkStreamingMatches(name: String, bytes: ByteArray): String? {
         val expected = outcome { AudioFileReader.read(bytes).toByteArray() }
         val streamed = outcome {
-            runBlocking { AudioFileReader.stream(bytes).toList() }.fold(ByteArray(0)) { acc, c -> acc + c }
+            concat(runBlocking { AudioFileReader.stream(bytes).toList() })
         }
         if (streamed != expected) return "$name: stream() gave $streamed, read() gave $expected"
         if (!isFlacMagic(bytes)) return null // not detected as FLAC: the decoder below skips detection
         val smallWindow = outcome {
             val source = Buffer().apply { write(bytes) }
             val decoder = openFlacStream(source, { 4096 }, windowBytes = 4096)
-            val out = java.io.ByteArrayOutputStream()
-            while (true) out.write(decoder.nextChunk() ?: break)
-            out.toByteArray()
+            concat(generateSequence { decoder.nextChunk() }.toList())
         }
         return if (smallWindow == expected) null else "$name: 4 KiB window gave $smallWindow, read() gave $expected"
     }
@@ -269,7 +269,5 @@ class FlacConformanceTest {
         return out
     }
 
-    private fun loadResource(name: String): ByteArray =
-        javaClass.classLoader.getResourceAsStream("flac-vectors/$name")?.use { it.readBytes() }
-            ?: error("Missing test resource flac-vectors/$name")
+    private fun loadResource(name: String): ByteArray = testResource("flac-vectors/$name")
 }

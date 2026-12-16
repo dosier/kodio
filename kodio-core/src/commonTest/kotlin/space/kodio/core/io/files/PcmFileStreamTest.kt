@@ -2,7 +2,6 @@ package space.kodio.core.io.files
 
 import kotlinx.coroutines.flow.toList
 import kotlinx.io.Buffer
-import kotlinx.io.RawSource
 import kotlinx.io.buffered
 import kotlinx.io.readByteArray
 import kotlinx.io.writeIntLe
@@ -38,12 +37,6 @@ class PcmFileStreamTest {
 
     private fun encode(format: AudioFormat, pcm: ByteArray, writer: (AudioSource, Buffer) -> Unit): ByteArray =
         Buffer().also { writer(AudioSource.of(format, *pcm), it) }.readByteArray()
-
-    private suspend fun AudioFlow.pcm(): ByteArray {
-        val chunks = toList()
-        assertTrue(chunks.all { it.isNotEmpty() && it.size % format.bytesPerFrame == 0 }, "chunks must hold whole sample frames")
-        return chunks.fold(ByteArray(0)) { acc, c -> acc + c }
-    }
 
     /** Streams [bytes] as bytes and as a [kotlinx.io.Source]; both must equal [AudioFileReader.read]. */
     private suspend fun assertStreamsLikeRead(bytes: ByteArray, fileName: String, expectedPcm: ByteArray? = null): AudioFlow {
@@ -293,49 +286,15 @@ class PcmFileStreamTest {
         assertNull(AudioFileReader.stream(Buffer().apply { write(bytes) }, "a.au").knownByteCount)
     }
 
-    /** A source that records whether it was closed. */
-    private class TrackingSource(private val bytes: ByteArray) : RawSource {
-        private var pos = 0
-        var closed = false
-            private set
-
-        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
-            if (pos == bytes.size) return -1
-            val n = minOf(byteCount, (bytes.size - pos).toLong(), 1000L).toInt()
-            sink.write(bytes, pos, pos + n)
-            pos += n
-            return n.toLong()
-        }
-
-        override fun close() {
-            closed = true
-        }
-    }
-
     @Test
     fun streamedSourceIsReadInPiecesAndClosed() = runRealTimeTest {
         for ((name, writer) in listOf<Pair<String, (AudioSource, Buffer) -> Unit>>("a.wav" to ::writeWav, "a.aiff" to ::writeAiff, "a.au" to ::writeAu)) {
-            val source = TrackingSource(encode(stereo16, pcm, writer))
+            val source = TrackingSource(encode(stereo16, pcm, writer), maxRead = 1000)
             val flow = AudioFileReader.stream(source.buffered(), name)
             assertEquals(false, source.closed, name)
             assertContentEquals(pcm, flow.pcm(), name)
             assertTrue(source.closed, name)
         }
-    }
-
-    /** A source over [bytes] that fails with an [kotlinx.io.IOException] once [failAt] bytes were read. */
-    private class FailingSource(private val bytes: ByteArray, private val failAt: Int) : RawSource {
-        private var pos = 0
-
-        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
-            if (pos == failAt) throw kotlinx.io.IOException("connection lost")
-            val n = minOf(byteCount, (failAt - pos).toLong(), 1000L).toInt()
-            sink.write(bytes, pos, pos + n)
-            pos += n
-            return n.toLong()
-        }
-
-        override fun close() = Unit
     }
 
     @Test
@@ -345,7 +304,7 @@ class PcmFileStreamTest {
         for ((name, writer) in listOf<Pair<String, (AudioSource, Buffer) -> Unit>>("a.wav" to ::writeWav, "a.aiff" to ::writeAiff, "a.au" to ::writeAu)) {
             val bytes = encode(stereo16, pcm, writer)
             val headerBytes = bytes.size - pcm.size
-            val flow = AudioFileReader.stream(FailingSource(bytes, headerBytes + 20000).buffered(), name)
+            val flow = AudioFileReader.stream(FailingSource(bytes, headerBytes + 20000, maxRead = 1000).buffered(), name)
             var got = ByteArray(0)
             val failure = runCatching { flow.collect { got += it } }.exceptionOrNull()
             assertTrue(failure is AudioFileReadError.IO, "$name: $failure")

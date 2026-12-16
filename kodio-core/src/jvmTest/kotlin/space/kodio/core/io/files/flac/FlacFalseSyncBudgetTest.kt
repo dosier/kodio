@@ -8,6 +8,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
 import kotlinx.io.Buffer
+import space.kodio.core.io.files.concat
 import space.kodio.core.io.files.flac.FlacFixtures.pcmBytes
 
 /**
@@ -41,9 +42,7 @@ class FlacFalseSyncBudgetTest {
         val (streamed, streamTook) = measureTimedValue {
             val source = Buffer().apply { write(bytes) }
             val decoder = FlacStreamDecoder.open(source, readFlacStreamHeader(source), chunkBytes = 1 shl 16)
-            val out = java.io.ByteArrayOutputStream()
-            while (true) out.write(decoder.nextChunk() ?: break)
-            out.toByteArray()
+            concat(generateSequence { decoder.nextChunk() }.toList())
         }
         assertContentEquals(clean, streamed)
         assertTrue(streamTook < 5.seconds, "streaming decode took $streamTook")

@@ -7,6 +7,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReader
+import space.kodio.core.io.files.testResource
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 
 /**
@@ -138,11 +139,7 @@ class Mp3ConformanceTest {
         assertEquals(44100, meta.sampleRate)
     }
 
-    private fun loadResource(fileName: String): ByteArray {
-        val stream = javaClass.classLoader.getResourceAsStream("mp3-vectors/$fileName")
-            ?: error("Missing test resource mp3-vectors/$fileName")
-        return stream.use { it.readBytes() }
-    }
+    private fun loadResource(fileName: String): ByteArray = testResource("mp3-vectors/$fileName")
 
     companion object {
         private const val MAX_ALIGN_SAMPLES = 2304

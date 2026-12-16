@@ -29,8 +29,7 @@ class WholeFileChunkTest {
     /** About [frames] x 16 KB of PCM in 4096-sample stereo 16-bit VERBATIM frames. */
     private fun verbatimFlac(frames: Int): ByteArray = FlacFixtures.verbatimStream(frames)
 
-    private fun mp3Vector(): ByteArray =
-        javaClass.classLoader.getResourceAsStream("mp3-vectors/l3-he_44khz.bit")!!.use { it.readBytes() }
+    private fun mp3Vector(): ByteArray = testResource("mp3-vectors/l3-he_44khz.bit")
 
     @Test
     fun flacReadKeepsChunksBelowHumongousSize() {

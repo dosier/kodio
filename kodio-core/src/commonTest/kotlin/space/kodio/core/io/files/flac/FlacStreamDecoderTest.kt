@@ -5,9 +5,9 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import kotlinx.io.Buffer
 import kotlinx.io.IOException
-import kotlinx.io.RawSource
+import space.kodio.core.io.files.FailingSource
+import space.kodio.core.io.files.concat
 import kotlinx.io.buffered
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.asUncopiedSource
@@ -168,13 +168,7 @@ class FlacStreamDecoderTest {
         } catch (e: Throwable) {
             e
         }
-        val pcm = ByteArray(chunks.sumOf { it.size })
-        var p = 0
-        for (c in chunks) {
-            c.copyInto(pcm, p)
-            p += c.size
-        }
-        return pcm to error
+        return concat(chunks) to error
     }
 
     @Test
@@ -213,20 +207,6 @@ class FlacStreamDecoderTest {
                 assertEquals(error, again, "$name: a later call throws the same error")
             }
         }
-    }
-
-    /** Serves [bytes] up to [failAt], then fails as a broken connection or device would. */
-    private class FailingSource(private val bytes: ByteArray, private val failAt: Int) : RawSource {
-        private var pos = 0
-        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
-            if (pos >= failAt) throw IOException("read failed at $pos")
-            val n = minOf(byteCount, (failAt - pos).toLong()).toInt()
-            sink.write(bytes, pos, pos + n)
-            pos += n
-            return n.toLong()
-        }
-
-        override fun close() {}
     }
 
     @Test

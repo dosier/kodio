@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.io.Buffer
-import kotlinx.io.RawSource
 import kotlinx.io.buffered
 import space.kodio.core.AudioFlow
 import space.kodio.core.io.files.flac.FlacFixtures
@@ -25,31 +24,6 @@ class AudioFileReaderStreamTest {
     /** 1.6 s of 8 kHz stereo 16-bit (51 KB of PCM): four chunks of at most 16 KiB (the minimum chunk). */
     private val flac = FlacFixtures.multiFrameTiny(80)
     private val frameBytes = FlacFixtures.TINY_FRAME_BYTES
-
-    private suspend fun AudioFlow.pcm(): ByteArray {
-        val chunks = toList()
-        assertTrue(chunks.all { it.size % frameBytes == 0 }, "chunks must hold whole sample frames")
-        return chunks.fold(ByteArray(0)) { acc, c -> acc + c }
-    }
-
-    /** A source over [bytes] that records whether it was closed. */
-    private class TrackingSource(private val bytes: ByteArray) : RawSource {
-        private var pos = 0
-        var closed = false
-            private set
-
-        override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
-            if (pos == bytes.size) return -1
-            val n = minOf(byteCount, (bytes.size - pos).toLong(), 512L).toInt()
-            sink.write(bytes, pos, pos + n)
-            pos += n
-            return n.toLong()
-        }
-
-        override fun close() {
-            closed = true
-        }
-    }
 
     @Test
     fun streamedBytesMatchRead() = runRealTimeTest {
@@ -74,7 +48,7 @@ class AudioFileReaderStreamTest {
 
     @Test
     fun streamedSourceMatchesReadAndIsClosed() = runRealTimeTest {
-        val source = TrackingSource(flac)
+        val source = TrackingSource(flac, maxRead = 512)
         val flow = AudioFileReader.stream(source.buffered())
         assertEquals(false, source.closed)
         assertContentEquals(AudioFileReader.read(flac).toByteArray(), flow.pcm())
@@ -83,7 +57,7 @@ class AudioFileReaderStreamTest {
 
     @Test
     fun sourceFlowIsSingleUse() = runRealTimeTest {
-        val flow = AudioFileReader.stream(TrackingSource(flac).buffered())
+        val flow = AudioFileReader.stream(TrackingSource(flac, maxRead = 512).buffered())
         flow.pcm()
         val error = assertFailsWith<IllegalStateException> { flow.toList() }
         assertTrue(error.message!!.contains("only once"), error.message)
@@ -92,12 +66,12 @@ class AudioFileReaderStreamTest {
     @Test
     fun cancellationClosesTheSource() = runRealTimeTest {
         // Downstream stops early.
-        val early = TrackingSource(flac)
+        val early = TrackingSource(flac, maxRead = 512)
         assertEquals(1, AudioFileReader.stream(early.buffered()).take(1).toList().size)
         assertTrue(early.closed)
 
         // The collecting job is cancelled.
-        val cancelled = TrackingSource(flac)
+        val cancelled = TrackingSource(flac, maxRead = 512)
         val flow = AudioFileReader.stream(cancelled.buffered())
         val firstChunk = CompletableDeferred<Unit>()
         val job = launch {
@@ -115,7 +89,7 @@ class AudioFileReaderStreamTest {
     @Test
     fun invalidHeaderFailsAtOnceAndClosesTheSource() {
         assertFailsWith<AudioFileReadError.InvalidFile> { AudioFileReader.stream(flac.copyOf(20)) }
-        val source = TrackingSource(flac.copyOf(20))
+        val source = TrackingSource(flac.copyOf(20), maxRead = 512)
         assertFailsWith<AudioFileReadError.InvalidFile> { AudioFileReader.stream(source.buffered()) }
         assertTrue(source.closed)
     }
@@ -141,13 +115,6 @@ class AudioFileReaderStreamTest {
         assertFailsWith<AudioFileReadError.InvalidFile> {
             AudioFileReader.stream(FlacFixtures.stream(damaged, totalSamples = 3L * FlacFixtures.TINY_BLOCK)).toList()
         }
-    }
-
-    /** Collects [flow] until it ends or fails; returns the bytes and the failure, if any. */
-    private suspend fun collectUntilFailure(flow: AudioFlow): Pair<ByteArray, Throwable?> {
-        var pcm = ByteArray(0)
-        val failure = runCatching { flow.collect { pcm += it } }.exceptionOrNull()
-        return pcm to failure
     }
 
     @Test

@@ -14,6 +14,8 @@ import kotlinx.io.Buffer
 import space.kodio.core.io.collectToByteArray
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileReader
+import space.kodio.core.io.files.concat
+import space.kodio.core.io.files.testResource
 
 /**
  * Streaming MP3 over a [kotlinx.io.Source] must decode exactly like the whole-array decode,
@@ -25,22 +27,11 @@ class Mp3StreamDecoderTest {
     /** 1 is raised to the decoder's minimum window; 0 is the default. */
     private val windows = listOf(1, 200_000, 0)
 
-    private fun resource(name: String): ByteArray =
-        javaClass.classLoader.getResourceAsStream("mp3-vectors/$name")!!.use { it.readBytes() }
+    private fun resource(name: String): ByteArray = testResource("mp3-vectors/$name")
 
     private val vectors: List<String> =
         File(javaClass.classLoader.getResource("mp3-vectors")!!.toURI()).list()!!
             .filter { it.endsWith(".bit") || it.endsWith(".mp3") }.sorted()
-
-    private fun concat(chunks: List<ByteArray>): ByteArray {
-        val out = ByteArray(chunks.sumOf { it.size })
-        var p = 0
-        for (c in chunks) {
-            c.copyInto(out, p)
-            p += c.size
-        }
-        return out
-    }
 
     /** Format, length and digest of the PCM, or the error: holds no PCM, so long local files fit the test heap. */
     private fun outcome(block: () -> Pair<String, Sequence<ByteArray>>): String = try {
