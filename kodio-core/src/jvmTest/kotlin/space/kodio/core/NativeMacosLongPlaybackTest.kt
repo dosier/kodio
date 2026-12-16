@@ -2,10 +2,15 @@ package space.kodio.core
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
@@ -140,6 +145,49 @@ class NativeMacosLongPlaybackTest {
                     while (next.emitted.get() == 0L) delay(20)
                 }
             } finally {
+                session.release()
+            }
+        }
+    }
+
+    /**
+     * Regression: a cancelled ingest whose upstream then threw (e.g. a blocking read
+     * of a resource closed under it) reported its failure into, and ended, the
+     * stream of the next play().
+     */
+    @Test
+    fun cancelledIngestFailure_doesNotFailTheNextStream() {
+        if (!nativeAvailable()) return
+        runBlocking {
+            val session = SystemAudioSystem.createPlaybackSession(null)
+            val reading = CountDownLatch(1)
+            val readMayFail = CountDownLatch(1)
+            try {
+                val chunk = ByteArray(format.sampleRate / 10 * format.bytesPerFrame)
+                val stale = flow {
+                    emit(chunk.copyOf())
+                    reading.countDown()
+                    readMayFail.await(10, TimeUnit.SECONDS) // a blocking read cancel cannot interrupt
+                    throw IOException("resource closed under read")
+                }
+                session.load(AudioFlow(format, stale, knownByteCount = totalBytes))
+                session.play()
+                assertTrue(reading.await(5, TimeUnit.SECONDS))
+                session.stop()
+
+                val pcm = ByteArray(format.sampleRate * format.bytesPerFrame) // 1 s
+                session.load(AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+                session.play()
+                readMayFail.countDown()
+
+                val terminal = withTimeout(10.seconds) {
+                    session.state.first {
+                        it is AudioPlaybackSession.State.Finished || it is AudioPlaybackSession.State.Error
+                    }
+                }
+                assertIs<AudioPlaybackSession.State.Finished>(terminal)
+            } finally {
+                readMayFail.countDown()
                 session.release()
             }
         }

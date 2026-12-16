@@ -228,7 +228,8 @@ internal class NativeMacosAudioPlaybackSession(
                     }
                 }
             }.onFailure {
-                if (it is CancellationException) return@onFailure
+                // A cancelled ingest must not fail or end a newer stream.
+                if (it is CancellationException || !isActive) return@onFailure
                 logger.error(it) { "native ingest failed after chunks=$chunks bytesFed=$bytesFed: ${it.message}" }
                 // End the native stream so the already-fed PCM plays out and
                 // await_completion returns; otherwise playback waits forever.
