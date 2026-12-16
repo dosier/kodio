@@ -86,8 +86,10 @@ FLAC file:
   was. To start over, call `start()` once playback has finished, or load the
   audio again. Starting over decodes the audio again from its source: the
   player collects the `AudioFlow` again from the start, so a flow that can be
-  collected only once (one that reads a one-shot stream) cannot restart, and
-  playback ends in `State.Error`. Shorter audio replays from the buffer.
+  collected only once (one that reads a one-shot stream) cannot restart:
+  playback ends at once, in `State.Finished` with no audio, or in
+  `State.Error` if collecting the flow again throws. Shorter audio replays from
+  the buffer.
 - Live audio with no known length: the player keeps the most recent 60 seconds
   and drops older audio. Seeking ahead of the live edge returns `Unsupported`.
 

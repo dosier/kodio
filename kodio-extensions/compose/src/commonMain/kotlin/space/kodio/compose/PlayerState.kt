@@ -382,9 +382,12 @@ class PlayerState internal constructor(
     /**
      * Seeks within the loaded recording.
      *
-     * [progress] is normalized (`0f..1f`) over the full source duration.
-     * Prefers a platform-native [Player.seekTo] when the session returns
-     * [SeekResult.Applied]; otherwise falls back to reloading a clipped PCM
+     * [progress] is normalized (`0f..1f`) over the full source duration and
+     * goes to [Player.seekTo]. Every built-in session seeks in its playback
+     * buffer: a target outside it (for audio longer than the buffer, more than
+     * about 30 s behind the play position at the defaults) is rejected, playback
+     * does not move, and [progress] snaps back to the playing position. Only a
+     * session without transport seek falls back to reloading a clipped PCM
      * window via [AudioRecording.fromPcmBytes]. Rapid scrub updates cancel
      * prior in-flight seeks but preserve the play-through-seek intent from
      * the first press.
