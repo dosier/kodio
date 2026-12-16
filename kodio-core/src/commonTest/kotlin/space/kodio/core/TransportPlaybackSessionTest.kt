@@ -280,6 +280,27 @@ class TransportPlaybackSessionTest {
         session.release()
     }
 
+    /** Regression: a device that failed to close made load() throw with the old flow still loaded. */
+    @Test
+    fun load_whenClosingTheDeviceFails_stillLoadsTheNewFlow() = runRealTimeTest {
+        val session = FakeTransportSession()
+        val pcm = ByteArray(format.bytesPerFrame * 160) { 5 }
+        session.load(AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong()))
+        session.play()
+        withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+
+        session.stopFailure = IllegalStateException("device already released")
+        val next = AudioFlow(format, flowOf(pcm), knownByteCount = pcm.size.toLong())
+        session.load(next)
+        assertTrue(next === session.audioFlow.value, "new flow must be loaded")
+        assertIs<AudioPlaybackSession.State.Ready>(session.state.value)
+
+        session.stopFailure = null
+        session.play()
+        withTimeout(5_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+        session.release()
+    }
+
     @Test
     fun release_cancelsSessionScope() = runRealTimeTest {
         val session = FakeTransportSession()
@@ -696,6 +717,14 @@ private class FakeTransportSession(
     /** When set, device writes throw it (simulates a lost output route). */
     @kotlin.concurrent.Volatile
     var writeFailure: Throwable? = null
+
+    /** When set, closing the device throws it. */
+    @kotlin.concurrent.Volatile
+    var stopFailure: Throwable? = null
+
+    override fun onTransportStopped() {
+        stopFailure?.let { throw it }
+    }
 
     /** Simulated frames still held by the device (see deviceQueuedFrames). */
     val queuedFrames = kotlin.concurrent.atomics.AtomicLong(0L)

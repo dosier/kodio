@@ -273,7 +273,11 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
             abandonPlay()
             _transportPaused.value = true
             cancelTransportJobs()
-            if (transport != null) onTransportStopped()
+            // A device that fails to close must not keep the new flow from loading.
+            if (transport != null) {
+                runCatching { onTransportStopped() }
+                    .onFailure { log.warn(it) { "load(): closing the device failed: ${it.message}" } }
+            }
         }
         discardTransport()
         _audioFlow.value = audioFlow
