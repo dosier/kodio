@@ -11,6 +11,7 @@ import space.kodio.core.io.files.au.AuCodec
 import space.kodio.core.io.files.flac.FlacCodec
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.mp3.Mp3Codec
+import space.kodio.core.io.files.mp3.startsWithId3
 import space.kodio.core.io.files.wav.WavCodec
 
 internal interface AudioFileCodec {
@@ -79,7 +80,8 @@ internal object AudioFileCodecs {
 private const val MIN_PROBE_PREFIX = 4
 
 /**
- * Resolves the codec to use for reading/decoding.
+ * Resolves the codec to use for reading/decoding: [explicit], else the magic match, else the
+ * [fileName] extension. A `.flac` name wins over an `ID3` prefix (a FLAC file with a prepended tag).
  *
  * @throws AudioFileReadError.UnsupportedFormat if format cannot be determined
  * @throws AudioFileReadError.InvalidFile if bytes are empty / too short
@@ -97,19 +99,19 @@ internal fun resolveCodec(
         return AudioFileCodecs.of(explicit)
     }
 
-    val magicCodec = try {
-        AudioFileCodecs.probe(prefix)
-    } catch (e: AudioFileReadError.UnsupportedFormat) {
-        throw e
-    }
+    val magicCodec = AudioFileCodecs.probe(prefix)
+    val extensionCodec = fileName?.let(::extensionFromFileName)?.let(AudioFileCodecs::fromExtension)
 
+    // Some taggers prepend an ID3v2 tag to FLAC files. FLAC's reader skips it, but MP3 claims the
+    // `ID3` prefix, and the probe prefix rarely reaches past the tag: there a .flac name decides.
+    if (magicCodec === Mp3Codec && extensionCodec === FlacCodec && startsWithId3(prefix)) {
+        return FlacCodec
+    }
     if (magicCodec != null) {
         return magicCodec
     }
-
-    val ext = fileName?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() }
-    if (ext != null) {
-        AudioFileCodecs.fromExtension(ext)?.let { return it }
+    if (extensionCodec != null) {
+        return extensionCodec
     }
 
     if (prefix.size < MIN_PROBE_PREFIX) {

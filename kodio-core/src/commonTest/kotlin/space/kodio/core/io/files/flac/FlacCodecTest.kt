@@ -59,6 +59,17 @@ class FlacCodecTest {
     }
 
     @Test
+    fun id3TaggedFlacIsReadAsFlacByItsName() {
+        // ID3v2.3 header with a 10-byte (syncsafe) body of padding, then the FLAC file.
+        val tag = byteArrayOf(0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 10) + ByteArray(10)
+        val bytes = tag + tinyFlac()
+        assertEquals(640L, AudioFileReader.read(bytes, "a.flac").sizeInBytes)
+        assertEquals(AudioFileFormat.Flac, AudioFileReader.readMetadata(bytes, "a.FLAC").container)
+        // Without the name, the ID3 prefix still says MP3.
+        assertFailsWith<AudioFileReadError> { AudioFileReader.read(bytes) }
+    }
+
+    @Test
     fun bitrateBeyondIntRangeIsDropped() {
         // STREAMINFO under-reports the length (1 sample for 40 KB of audio): 2.6 Gbit/s does not fit an Int.
         val bytes = tinyFlac() + ByteArray(40_000)

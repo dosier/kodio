@@ -13,8 +13,9 @@ import space.kodio.core.io.files.metadata.AudioFileMetadata
  * FLAC codec entry for [space.kodio.core.io.files.AudioFileCodecs]: decode + metadata only.
  *
  * Magic detection only matches a file that starts with `fLaC`. A FLAC file with a
- * prepended ID3v2 tag sniffs as MP3 (the `ID3` prefix is claimed by MP3), but it
- * still decodes when [AudioFileFormat.Flac] is passed explicitly.
+ * prepended ID3v2 tag sniffs as MP3 (the `ID3` prefix is claimed by MP3); it is
+ * read as FLAC when its file name ends in `.flac` (see
+ * [space.kodio.core.io.files.resolveCodec]) or [AudioFileFormat.Flac] is passed.
  */
 internal object FlacCodec : AudioFileCodec {
     override val format: AudioFileFormat = AudioFileFormat.Flac
