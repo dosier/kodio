@@ -17,6 +17,9 @@ import space.kodio.core.AudioFlow
 import space.kodio.core.AudioFormat
 import space.kodio.core.AudioRecording
 import space.kodio.core.io.files.metadata.AudioFileMetadata
+import space.kodio.core.util.namedLogger
+
+private val logger = namedLogger("AudioFileReader")
 
 /**
  * Reads an audio file from disk, either whole as an [AudioRecording] ([read]) or chunk by chunk
@@ -66,7 +69,9 @@ class AudioFileReader(
      * cancelled. Chunks are about 100 ms of audio each, and the collector owns them.
      *
      * [AudioFlow.knownByteCount] is the PCM length the header announces, or null if it does
-     * not say. It is a hint: a damaged file can decode to a different length.
+     * not say. The flow never emits more: a file that decodes to more fails (after the announced
+     * part), unless the excess is small (a stray frame), which is dropped. A damaged or cut file
+     * can decode to less.
      *
      * Damage found while decoding is concealed or reported as for [read], but the error is
      * thrown from the flow, after the chunks before it were emitted; a player then ends in
@@ -239,8 +244,9 @@ class AudioFileReader(
 
         internal fun streamFile(path: Path, fileSystem: FileSystem): AudioFlow {
             val fileName = path.toString()
+            val inputBytes = readErrors { fileSystem.metadataOrNull(path)?.size?.takeIf { it >= 0 } }
             val first = readErrors {
-                fileSystem.source(path).buffered().use { openPcm(it, fileName, null, streamChunkBytes) }
+                fileSystem.source(path).buffered().use { openPcm(it, fileName, null, streamChunkBytes, inputBytes) }
             }
             val decoder = when (first) {
                 is OpenedPcm.Whole -> return first.recording.asAudioFlow()
@@ -250,7 +256,7 @@ class AudioFileReader(
             return streamingFlow(format, decoder.expectedByteCount) {
                 val source = readErrors { fileSystem.source(path).buffered() }
                 val reopened = try {
-                    readErrors { openPcm(source, fileName, null, streamChunkBytes) }
+                    readErrors { openPcm(source, fileName, null, streamChunkBytes, inputBytes) }
                 } catch (e: Throwable) {
                     source.close()
                     throw e
@@ -264,7 +270,8 @@ class AudioFileReader(
         }
 
         internal fun streamBytes(bytes: ByteArray, fileName: String?): AudioFlow {
-            val first = readErrors { openPcm(bytes.asUncopiedSource(), fileName, null, streamChunkBytes) }
+            val inputBytes = bytes.size.toLong()
+            val first = readErrors { openPcm(bytes.asUncopiedSource(), fileName, null, streamChunkBytes, inputBytes) }
             val decoder = when (first) {
                 is OpenedPcm.Whole -> return first.recording.asAudioFlow()
                 is OpenedPcm.Streaming -> first.decoder
@@ -272,7 +279,7 @@ class AudioFileReader(
             val format = decoder.format
             return streamingFlow(format, decoder.expectedByteCount) {
                 // Same bytes, same codec: opens as the first time did.
-                val opened = readErrors { openPcm(bytes.asUncopiedSource(), fileName, null, streamChunkBytes) }
+                val opened = readErrors { openPcm(bytes.asUncopiedSource(), fileName, null, streamChunkBytes, inputBytes) }
                 (opened as OpenedPcm.Streaming).decoder to null
             }
         }
@@ -321,6 +328,7 @@ class AudioFileReader(
                     return@flow
                 }
                 try {
+                    var emitted = 0L
                     while (true) {
                         val chunk = try {
                             readErrors { decoder.nextChunk() } ?: break
@@ -328,6 +336,20 @@ class AudioFileReader(
                             emit(StreamFailure(e))
                             break
                         }
+                        if (knownByteCount != null && emitted + chunk.size > knownByteCount) {
+                            // The flow promised knownByteCount bytes, and players size their buffer
+                            // by it: never emit more. See [overrunError].
+                            val room = (knownByteCount - emitted).toInt()
+                            if (room > 0) emit(chunk.copyOf(room))
+                            val error = try {
+                                readErrors { overrunError(decoder, knownByteCount, emitted + chunk.size) }
+                            } catch (e: Throwable) {
+                                e
+                            }
+                            if (error != null) emit(StreamFailure(error))
+                            break
+                        }
+                        emitted += chunk.size
                         emit(chunk)
                     }
                 } finally {
@@ -343,6 +365,32 @@ class AudioFileReader(
         private class StreamFailure(val error: Throwable)
 
         /**
+         * Called once [decoder] has produced [decoded] bytes, more than the [announced] length the
+         * flow published as [AudioFlow.knownByteCount]; nothing past [announced] is emitted. A
+         * small overrun (up to 1 % or one second, such as a stray frame after the counted ones)
+         * ends the flow normally: the rest is decoded and dropped. A larger one means the header is
+         * wrong (MP3 files joined with `cat` keep the first file's header), and the flow fails
+         * rather than drop the rest silently.
+         */
+        private fun overrunError(decoder: StreamingPcmDecoder, announced: Long, decoded: Long): Throwable? {
+            val format = decoder.format
+            val tolerance = maxOf(announced / 100, format.bytesPerFrame.toLong() * format.sampleRate)
+            var total = decoded
+            while (total - announced <= tolerance) {
+                val chunk = decoder.nextChunk()
+                if (chunk == null) {
+                    logger.warn { "Audio decodes to $total PCM bytes, its header says $announced; dropped the rest" }
+                    return null
+                }
+                total += chunk.size
+            }
+            return AudioFileReadError.InvalidFile(
+                "Audio decodes to more than the $announced PCM bytes its header announces; " +
+                    "use read() to decode it whole"
+            )
+        }
+
+        /**
          * Resolves the codec from the start of [source] and opens it as a stream, or decodes the
          * rest of [source] whole if the codec cannot stream. Does not close [source].
          */
@@ -351,9 +399,10 @@ class AudioFileReader(
             fileName: String?,
             explicit: AudioFileFormat?,
             chunkBytes: (AudioFormat) -> Int,
+            inputBytes: Long? = null,
         ): OpenedPcm {
             val codec = resolveCodec(probePrefix(source), fileName, explicit)
-            val decoder = codec.openStream(source, chunkBytes)
+            val decoder = codec.openStream(source, chunkBytes, inputBytes)
                 ?: return OpenedPcm.Whole(decodeWhole(codec, source.readByteArray()))
             return OpenedPcm.Streaming(decoder)
         }

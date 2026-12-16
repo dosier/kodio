@@ -144,6 +144,53 @@ class AudioFileReaderStreamTest {
         }
     }
 
+    /** Collects [flow] until it ends or fails; returns the bytes and the failure, if any. */
+    private suspend fun collectUntilFailure(flow: AudioFlow): Pair<ByteArray, Throwable?> {
+        var pcm = ByteArray(0)
+        val failure = runCatching { flow.collect { pcm += it } }.exceptionOrNull()
+        return pcm to failure
+    }
+
+    @Test
+    fun streamNeverEmitsMoreThanItsKnownByteCount() = runRealTimeTest {
+        // STREAMINFO says 0.2 s, the frames hold 2 s. Players size their buffer by knownByteCount,
+        // so the flow stops there and fails instead of delivering ten times as much. (A Source
+        // has no known size, which would show that the total is too small.)
+        val frames = List(100) { FlacFixtures.tinyFrame(it) }
+        val understated = FlacFixtures.stream(frames, totalSamples = 10L * FlacFixtures.TINY_BLOCK)
+        val flow = AudioFileReader.stream(Buffer().apply { write(understated) })
+        val known = 10L * FlacFixtures.TINY_BLOCK * frameBytes
+        assertEquals(known, flow.knownByteCount)
+        val (pcm, failure) = collectUntilFailure(flow)
+        assertEquals(known, pcm.size.toLong())
+        assertTrue(failure is AudioFileReadError.InvalidFile, "failure: $failure")
+        assertContentEquals(AudioFileReader.read(understated).toByteArray().copyOf(known.toInt()), pcm)
+    }
+
+    @Test
+    fun streamInfoTotalBelowTheFrameDataIsNotPublished() = runRealTimeTest {
+        // IETF faulty/05 shape: more frame bytes than the announced PCM could take. With the size
+        // known, the total is not published, and the whole file streams.
+        val frames = List(100) { FlacFixtures.tinyFrame(it) }
+        val understated = FlacFixtures.stream(frames, totalSamples = 10L * FlacFixtures.TINY_BLOCK)
+        val flow = AudioFileReader.stream(understated)
+        assertNull(flow.knownByteCount)
+        val (pcm, failure) = collectUntilFailure(flow)
+        assertNull(failure)
+        assertContentEquals(AudioFileReader.read(understated).toByteArray(), pcm)
+    }
+
+    @Test
+    fun streamDropsASmallOverrunOfItsKnownByteCount() = runRealTimeTest {
+        // One frame (20 ms) more than STREAMINFO says: a stray frame, dropped without an error.
+        val frames = List(100) { FlacFixtures.tinyFrame(it) }
+        val oneShort = FlacFixtures.stream(frames, totalSamples = 99L * FlacFixtures.TINY_BLOCK)
+        val flow = AudioFileReader.stream(oneShort)
+        val (pcm, failure) = collectUntilFailure(flow)
+        assertNull(failure)
+        assertEquals(flow.knownByteCount, pcm.size.toLong())
+    }
+
     @Test
     fun formatsThatDoNotStreamFallBackToTheDecodedRecording() = runRealTimeTest {
         val format = AudioFileReader.read(flac).format

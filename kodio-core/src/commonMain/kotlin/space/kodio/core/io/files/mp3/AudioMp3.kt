@@ -66,10 +66,11 @@ internal fun decodeMp3ToPcm(bytes: ByteArray): DecodedPcm = mp3Errors {
  *
  * Without that count the decoded length is unknown until the end, and a player keeps at most
  * `PlaybackBufferConfig.maxDuration` (60 s) of a stream of unknown length, so such files are
- * decoded whole, which gives the length.
+ * decoded whole, which gives the length. So are files whose header is stale (see
+ * [announcedPcmBytes]); [inputBytes] is the size of the whole file, if known.
  */
-internal fun openMp3Stream(source: Source, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder? {
-    val expected = announcedPcmBytes(source.peek()) ?: return null
+internal fun openMp3Stream(source: Source, inputBytes: Long? = null, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder? {
+    val expected = announcedPcmBytes(source.peek(), inputBytes) ?: return null
     return streamMp3(source, chunkBytes, expected)
 }
 
@@ -94,13 +95,18 @@ private const val XING_PROBE_BYTES = 16 shl 10
  * PCM bytes that the Xing/LAME or VBRI header of the first frame announces, or null without one.
  * Reads from [peek] (a peek of the source). The header frame itself decodes too (as silence),
  * hence the extra frame. A hint: the header can be wrong, for example in a cut download.
+ *
+ * Also null when the header's byte count is below two thirds of the [inputBytes] after any ID3v2
+ * tag: files joined with `cat` keep the first file's header, which then announces only the first
+ * part. Trailing tags rarely come close; if they do, the file is only decoded whole.
  */
-private fun announcedPcmBytes(peek: Source): Long? {
+private fun announcedPcmBytes(peek: Source, inputBytes: Long?): Long? {
+    var tagBytes = 0L
     if (peek.request(ID3V2_HEADER_SIZE.toLong())) {
         val head = ByteArray(ID3V2_HEADER_SIZE)
         peek.peek().readTo(head)
         if (head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()) {
-            val tagBytes = ID3V2_HEADER_SIZE + readSyncsafeInt(head, 6).toLong()
+            tagBytes = ID3V2_HEADER_SIZE + readSyncsafeInt(head, 6).toLong()
             if (!peek.request(tagBytes)) return null
             peek.skip(tagBytes)
         }
@@ -115,7 +121,15 @@ private fun announcedPcmBytes(peek: Source): Long? {
     val probe = prefix.copyOf(size)
     val (offset, header) = Mp3FrameHeader.findFirst(probe) ?: return null
     if (header.layer != 3) return null
-    val frames = Mp3XingHeader.tryParse(probe, offset, header)?.frames?.takeIf { it > 0 } ?: return null
+    val xing = Mp3XingHeader.tryParse(probe, offset, header) ?: return null
+    val frames = xing.frames?.takeIf { it > 0 } ?: return null
+    val announcedBytes = xing.bytes?.toLong()?.takeIf { it > 0 }
+    if (announcedBytes != null && inputBytes != null &&
+        inputBytes - tagBytes > announcedBytes + announcedBytes / 2
+    ) {
+        logger.debug { "MP3 Xing header announces $announcedBytes bytes of a ${inputBytes - tagBytes}-byte stream" }
+        return null
+    }
     return (frames + 1L) * header.samplesPerFrame * header.channels * 2
 }
 

@@ -48,23 +48,42 @@ internal fun decodeFlacToPcm(bytes: ByteArray): DecodedPcm {
 /**
  * Reads the FLAC header from [source] and returns a decoder for the frames that follow; see
  * [space.kodio.core.io.files.AudioFileCodec.openStream]. [windowBytes] overrides the initial
- * input window (tests).
+ * input window (tests). [inputBytes], the size of the whole file if known, rules out a STREAMINFO
+ * total that cannot be right; see [plausibleTotalBytes].
  */
 internal fun openFlacStream(
     source: Source,
     chunkBytes: (AudioFormat) -> Int,
     windowBytes: Int = 0,
+    inputBytes: Long? = null,
 ): StreamingPcmDecoder {
     val header = flacErrors { readFlacStreamHeader(source) }
     val info = header.streamInfo
     val format = pcmFormat(info.sampleRate, info.channels, FlacDecoder.outputBitsFor(info.bitsPerSample))
     val decoder = FlacStreamDecoder.open(source, header, chunkBytes(format), windowBytes)
-    return FlacPcmStream(decoder, format)
+    return FlacPcmStream(decoder, format, plausibleTotalBytes(header, decoder.frameBytes, inputBytes))
 }
 
-private class FlacPcmStream(private val decoder: FlacStreamDecoder, override val format: AudioFormat) : StreamingPcmDecoder {
-    override val expectedByteCount: Long? =
-        decoder.header.streamInfo.totalSamples.takeIf { it > 0 }?.let { it * decoder.frameBytes }
+/**
+ * The PCM bytes STREAMINFO's total announces, or null if it gives none or cannot be right: the
+ * frames of a file take at most about their uncompressed size (VERBATIM subframes, a side
+ * channel's extra bit, frame headers), so frame data beyond 9/8 of the announced PCM (plus 4 KiB)
+ * means the total is too small (IETF faulty/05).
+ */
+private fun plausibleTotalBytes(header: FlacStreamHeader, frameBytes: Int, inputBytes: Long?): Long? {
+    val announced = header.streamInfo.totalSamples.takeIf { it > 0 }?.let { it * frameBytes } ?: return null
+    if (inputBytes != null && inputBytes - header.firstFrameOffset > announced + announced / 8 + 4096) {
+        logger.debug { "FLAC STREAMINFO announces $announced PCM bytes for ${inputBytes - header.firstFrameOffset} bytes of frames" }
+        return null
+    }
+    return announced
+}
+
+private class FlacPcmStream(
+    private val decoder: FlacStreamDecoder,
+    override val format: AudioFormat,
+    override val expectedByteCount: Long?,
+) : StreamingPcmDecoder {
 
     override fun nextChunk(): ByteArray? = flacErrors { decoder.nextChunk() }
 }

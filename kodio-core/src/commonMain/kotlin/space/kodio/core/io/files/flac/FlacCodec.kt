@@ -34,8 +34,8 @@ internal object FlacCodec : AudioFileCodec {
 
     override fun decodeBytes(bytes: ByteArray): DecodedPcm = decodeFlacToPcm(bytes)
 
-    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder =
-        openFlacStream(source, chunkBytes)
+    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder =
+        openFlacStream(source, chunkBytes, inputBytes = inputBytes)
 
     override fun encode(from: AudioSource, to: Sink) {
         throw AudioFileWriteError.UnsupportedFormat("FLAC encoding is not supported")

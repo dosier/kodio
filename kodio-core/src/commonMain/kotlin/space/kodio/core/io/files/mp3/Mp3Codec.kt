@@ -43,8 +43,8 @@ internal object Mp3Codec : AudioFileCodec {
     override fun decodeBytes(bytes: ByteArray): DecodedPcm = decodeMp3ToPcm(bytes)
 
     /** Streams files whose Xing/VBRI header gives the length; see [openMp3Stream]. */
-    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder? =
-        openMp3Stream(source, chunkBytes)
+    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder? =
+        openMp3Stream(source, inputBytes, chunkBytes)
 
     override fun encode(from: AudioSource, to: Sink) {
         throw AudioFileWriteError.UnsupportedFormat("MP3 encoding is not supported")

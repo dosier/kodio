@@ -50,11 +50,13 @@ internal interface AudioFileCodec {
      * Reads the header from [source] (positioned at the start of the file) and returns a decoder
      * that reads the rest chunk by chunk, or null if this codec decodes this file only whole
      * (callers then fall back to [decodeBytes]); null leaves [source] unread. [chunkBytes] picks
-     * the target chunk size for the decoded format. The decoder reads [source] but never closes it.
+     * the target chunk size for the decoded format. [inputBytes] is the size of the whole input
+     * when known, to recognise a length header that cannot be right; null skips that check.
+     * The decoder reads [source] but never closes it.
      *
      * @throws AudioFileReadError if the header is invalid or unsupported.
      */
-    fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int): StreamingPcmDecoder? = null
+    fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long? = null): StreamingPcmDecoder? = null
 }
 
 /** Decoded PCM in [format], split into [chunks] that the receiver takes ownership of. */
@@ -65,7 +67,10 @@ internal interface StreamingPcmDecoder {
     /** PCM layout of every chunk. */
     val format: AudioFormat
 
-    /** PCM bytes the header announces, or null if unknown. A hint: the decoded length may differ. */
+    /**
+     * PCM bytes the header announces, or null if unknown. Untrusted: the decoded length may differ,
+     * and the streaming reader holds its output to this count.
+     */
     val expectedByteCount: Long?
 
     /**
