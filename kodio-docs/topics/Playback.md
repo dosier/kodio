@@ -67,6 +67,8 @@ Kodio.play(AudioFileReader(Path("album.flac")).stream())
 
 A file that turns out to be damaged while it plays is played up to the damage, then `Kodio.play()` throws an `AudioError`. See [Streaming for playback](File-IO.md#streaming) for the details and a current limit on files above 64 MB of PCM.
 
+A player may collect the flow again, for example to play a long file again from the start. A flow from `AudioFileReader.stream(source)` reads a one-shot `Source` and can be collected only once, so playing it again fails with `State.Error`. For audio you may replay, stream a path (`AudioFileReader(path).stream()`) or bytes (`AudioFileReader.stream(bytes)`).
+
 ## Output device selection {id="device"}
 
 Play audio to a specific output device (headphones, speakers, etc.):
