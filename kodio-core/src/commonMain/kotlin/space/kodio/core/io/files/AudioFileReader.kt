@@ -1,10 +1,11 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package space.kodio.core.io.files
 
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.io.Buffer
 import kotlinx.io.RawSource
 import kotlinx.io.Source
@@ -13,6 +14,8 @@ import kotlinx.io.files.FileSystem
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.readByteArray
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import space.kodio.core.AudioFlow
 import space.kodio.core.AudioFormat
 import space.kodio.core.AudioRecording
@@ -178,15 +181,9 @@ class AudioFileReader(
             }
         }
 
-        internal fun readMetadataBytes(path: Path, fileSystem: FileSystem): AudioFileMetadata {
-            return try {
-                fileSystem.source(path).buffered().use { source ->
-                    metadataFromBytes(source.readByteArray(), path.toString(), explicit = null)
-                }
-            } catch (e: AudioFileReadError) {
-                throw e
-            } catch (e: Exception) {
-                throw AudioFileReadError.IO(e)
+        internal fun readMetadataBytes(path: Path, fileSystem: FileSystem): AudioFileMetadata = readErrors {
+            fileSystem.source(path).buffered().use { source ->
+                metadataFromBytes(source.readByteArray(), path.toString(), explicit = null)
             }
         }
 
@@ -210,13 +207,7 @@ class AudioFileReader(
             explicit: AudioFileFormat?,
         ): AudioFileMetadata {
             val codec = resolveCodec(probePrefix(bytes), fileName, explicit)
-            return try {
-                codec.readMetadataBytes(bytes)
-            } catch (e: AudioFileReadError) {
-                throw e
-            } catch (e: Exception) {
-                throw AudioFileReadError.IO(e)
-            }
+            return readErrors { codec.readMetadataBytes(bytes) }
         }
 
         /** Decodes the rest of [source] without closing it; a streaming codec never holds the input whole. */
@@ -227,11 +218,8 @@ class AudioFileReader(
         ): AudioRecording = readErrors {
             when (val opened = openPcm(source, fileName, explicit, recordingChunkBytes)) {
                 is OpenedPcm.Whole -> opened.recording
-                is OpenedPcm.Streaming -> {
-                    val chunks = ArrayList<ByteArray>()
-                    while (true) chunks += opened.decoder.nextChunk() ?: break
-                    AudioRecording.fromOwnedChunks(format = opened.decoder.format, chunks = chunks)
-                }
+                is OpenedPcm.Streaming -> opened.decoder.readAllToDecodedPcm()
+                    .let { AudioRecording.fromOwnedChunks(format = it.format, chunks = it.chunks) }
             }
         }
 
@@ -243,19 +231,27 @@ class AudioFileReader(
 
         // --- Streaming ---------------------------------------------------------------
 
-        internal fun streamFile(path: Path, fileSystem: FileSystem): AudioFlow {
-            val fileName = path.toString()
-            val inputBytes = readErrors { fileSystem.metadataOrNull(path)?.size?.takeIf { it >= 0 } }
-            val first = readErrors {
-                fileSystem.source(path).buffered().use { openPcm(it, fileName, null, streamChunkBytes, inputBytes) }
-            }
+        internal fun streamFile(path: Path, fileSystem: FileSystem): AudioFlow = streamReopenable(
+            fileName = path.toString(),
+            inputBytes = readErrors { fileSystem.metadataOrNull(path)?.size?.takeIf { it >= 0 } },
+        ) { fileSystem.source(path).buffered() }
+
+        internal fun streamBytes(bytes: ByteArray, fileName: String?): AudioFlow =
+            streamReopenable(fileName, bytes.size.toLong()) { bytes.asUncopiedSource() }
+
+        /**
+         * Streams input that [openSource] opens afresh, from the start, for each collection (a
+         * file or bytes). Reads the header once now for the format, then again per collection.
+         */
+        private fun streamReopenable(fileName: String?, inputBytes: Long?, openSource: () -> Source): AudioFlow {
+            val first = readErrors { openSource().use { openPcm(it, fileName, null, streamChunkBytes, inputBytes) } }
             val decoder = when (first) {
                 is OpenedPcm.Whole -> return first.recording.asAudioFlow()
                 is OpenedPcm.Streaming -> first.decoder
             }
             val format = decoder.format
             return streamingFlow(format, decoder.expectedByteCount) {
-                val source = readErrors { fileSystem.source(path).buffered() }
+                val source = readErrors { openSource() }
                 val reopened = try {
                     readErrors { openPcm(source, fileName, null, streamChunkBytes, inputBytes) }
                 } catch (e: Throwable) {
@@ -264,24 +260,9 @@ class AudioFileReader(
                 }
                 if (reopened !is OpenedPcm.Streaming || reopened.decoder.format != format) {
                     source.close()
-                    throw AudioFileReadError.InvalidFile("$fileName changed since it was opened for streaming")
+                    throw AudioFileReadError.InvalidFile("${fileName ?: "Input"} changed since it was opened for streaming")
                 }
                 reopened.decoder to source
-            }
-        }
-
-        internal fun streamBytes(bytes: ByteArray, fileName: String?): AudioFlow {
-            val inputBytes = bytes.size.toLong()
-            val first = readErrors { openPcm(bytes.asUncopiedSource(), fileName, null, streamChunkBytes, inputBytes) }
-            val decoder = when (first) {
-                is OpenedPcm.Whole -> return first.recording.asAudioFlow()
-                is OpenedPcm.Streaming -> first.decoder
-            }
-            val format = decoder.format
-            return streamingFlow(format, decoder.expectedByteCount) {
-                // Same bytes, same codec: opens as the first time did.
-                val opened = readErrors { openPcm(bytes.asUncopiedSource(), fileName, null, streamChunkBytes, inputBytes) }
-                (opened as OpenedPcm.Streaming).decoder to null
             }
         }
 
@@ -299,9 +280,9 @@ class AudioFileReader(
                 }
                 is OpenedPcm.Streaming -> opened.decoder
             }
-            val collected = Mutex()
+            val collected = AtomicBoolean(false)
             return streamingFlow(decoder.format, decoder.expectedByteCount) {
-                check(collected.tryLock()) {
+                check(collected.compareAndSet(expectedValue = false, newValue = true)) {
                     "This AudioFlow reads a Source and can be collected only once; " +
                         "use AudioFileReader(path).stream() or AudioFileReader.stream(bytes) to replay"
                 }
@@ -319,7 +300,7 @@ class AudioFileReader(
         private fun streamingFlow(
             format: AudioFormat,
             knownByteCount: Long?,
-            open: () -> Pair<StreamingPcmDecoder, AutoCloseable?>,
+            open: () -> Pair<StreamingPcmDecoder, AutoCloseable>,
         ): AudioFlow {
             val data = flow<Any> {
                 val (decoder, resource) = try {
@@ -354,7 +335,7 @@ class AudioFileReader(
                         emit(chunk)
                     }
                 } finally {
-                    resource?.close()
+                    resource.close()
                 }
             }.buffer(STREAM_READ_AHEAD_CHUNKS).flowOn(fileReadDispatcher).map { item ->
                 if (item is StreamFailure) throw item.error
