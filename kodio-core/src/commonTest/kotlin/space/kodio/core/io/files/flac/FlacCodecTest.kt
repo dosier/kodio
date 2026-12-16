@@ -289,19 +289,22 @@ class FlacCodecTest {
     @Test
     fun oldFlakeStreamsCountGapsInSamples() {
         // IETF subset/27: the frame numbers are sample numbers although the fixed-blocksize bit
-        // is set. A destroyed header (frame 2, samples 48..63) and a broken body (frame 4,
-        // samples 112..127) must both keep timing, as in a variable-blocksize stream.
-        val frames = oldFlakeFrames(listOf(16, 32, 16, 48, 16, 32)).toMutableList()
-        val clean = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 160))
-        assertEquals(160L * FlacFixtures.TINY_FRAME_BYTES, clean.sizeInBytes)
+        // is set. A destroyed header (frame 2, samples 480..639) and a broken body (frame 4,
+        // samples 1120..1279) must both keep timing, as in a variable-blocksize stream.
+        // STREAMINFO says 160/160, so the numbering is learned from the frames. Blocks are larger
+        // than MAX_CONCEALED_FRAMES + 1, so one step of a whole block is proof.
+        val frames = oldFlakeFrames(listOf(160, 320, 160, 480, 160, 320)).toMutableList()
+        val clean = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 1600))
+        assertEquals(1600L * FlacFixtures.TINY_FRAME_BYTES, clean.sizeInBytes)
         assertTrue(clean.damage.concealedRanges.isEmpty())
 
-        val headerLength = 4 + 1 + 2 + 1 // codes, 1-byte number, 16-bit block size, CRC-8
+        // codes, 2-byte coded number (1120), 16-bit block size, CRC-8
+        val headerLength = 4 + FlacFixtures.codedNumber(1120).size + 2 + 1
         frames[4] = frames[4].copyOf().also { it[headerLength] = 0x80.toByte() } // padding bit set
         frames.removeAt(2)
-        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 160))
-        assertEquals(160L * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
-        assertEquals(listOf(48L until 64L, 112L until 128L), result.damage.concealedRanges)
+        val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 1600))
+        assertEquals(1600L * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertEquals(listOf(480L until 640L, 1120L until 1280L), result.damage.concealedRanges)
     }
 
     @Test
@@ -313,6 +316,49 @@ class FlacCodecTest {
         val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = 112, header = header))
         assertEquals(112L * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
         assertEquals(listOf(16L until 48L), result.damage.concealedRanges)
+    }
+
+    /** Frame-numbered constant frames 0 until [count] of [blockSize] samples, stereo 16-bit. */
+    private fun frameNumberedFrames(count: Int, blockSize: Int): List<ByteArray> =
+        List(count) { FlacFixtures.constantFrame(it, blockSize = blockSize, channels = 2, value = 5) }
+
+    @Test
+    fun frameNumberedStreamWithUnequalStreamInfoBlockSizesConcealsLostHeaders() {
+        // STREAMINFO min != max makes the decoder first guess sample numbers (as in old Flake
+        // files), but the stream counts frames. Frames 1 and 2 are lost before a second frame
+        // verifies: frame 3's number, less than a block after frame 0's, shows frame numbering.
+        val block = 160
+        val header = FlacFixtures.tinyHeader().also { FlacFixtures.setBlockSizes(it, min = 100, max = block) }
+        val total = 8L * block
+        val lostHeaders = frameNumberedFrames(8, block).toMutableList().also { it.removeAt(2); it.removeAt(1) }
+        val result = FlacDecoder.decode(FlacFixtures.stream(lostHeaders, totalSamples = total, header = header))
+        assertEquals(total * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes)
+        assertEquals(listOf(160L until 480L), result.damage.concealedRanges)
+
+        // The same with frame 1's body broken (its header passes CRC-8 but its number did not fit
+        // the guess): the gap before frame 3 conceals it too.
+        val brokenBody = frameNumberedFrames(8, block).toMutableList()
+        brokenBody[1] = brokenBody[1].copyOf().also { it[it.size - 3] = (it[it.size - 3].toInt() xor 0x01).toByte() }
+        brokenBody.removeAt(2)
+        val damaged = FlacDecoder.decode(FlacFixtures.stream(brokenBody, totalSamples = total, header = header))
+        assertEquals(total * FlacFixtures.TINY_FRAME_BYTES, damaged.sizeInBytes)
+        assertEquals(listOf(160L until 480L), damaged.damage.concealedRanges)
+    }
+
+    @Test
+    fun smallBlockFrameNumberedStreamConcealsAGapOfOneBlockMinusOneFrames() {
+        // IETF subset/03 shape: 16-sample blocks, numbered by frame. Losing exactly 15 headers
+        // makes frame 16 look one block (16 sample numbers) after frame 0; with blocks this
+        // small that is no proof of sample numbering, and the 15 frames are concealed.
+        val block = 16
+        val header = FlacFixtures.tinyHeader().also { FlacFixtures.setBlockSizes(it, min = block, max = block) }
+        val total = 40L * block
+        for (lost in listOf(14, 15)) {
+            val frames = frameNumberedFrames(40, block).filterIndexed { i, _ -> i == 0 || i > lost }
+            val result = FlacDecoder.decode(FlacFixtures.stream(frames, totalSamples = total, header = header))
+            assertEquals(total * FlacFixtures.TINY_FRAME_BYTES, result.sizeInBytes, "$lost frames lost")
+            assertEquals(listOf(16L until 16L + lost * block), result.damage.concealedRanges, "$lost frames lost")
+        }
     }
 
     @Test
