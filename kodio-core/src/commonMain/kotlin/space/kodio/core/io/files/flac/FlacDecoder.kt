@@ -58,8 +58,13 @@ internal object FlacDecoder {
     /** Most bytes one failed untrusted decode may read; see [untrustedReadAllowance]. */
     private const val MAX_UNTRUSTED_READ = 4 shl 20
 
-    /** Target size of one output chunk; see [ChunkedPcmWriter]. */
-    const val DEFAULT_CHUNK_BYTES = 1 shl 20
+    /**
+     * Target size of one output chunk (the chunks an [space.kodio.core.AudioRecording] keeps); see
+     * [ChunkedPcmWriter]. Well under half of the smallest G1 heap region (1 MB), so no chunk is a
+     * JVM "humongous" object: a 1 MiB chunk took two 1 MB regions, or a 2 MB region of its own,
+     * which doubled the heap a decoded recording keeps.
+     */
+    const val DEFAULT_CHUNK_BYTES = 256 shl 10
 
     /**
      * Decoded audio as interleaved PCM split into [chunks] of whole sample frames (about

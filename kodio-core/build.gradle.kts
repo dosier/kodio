@@ -132,3 +132,9 @@ tasks.named<Copy>("jvmProcessResources") {
     }
 }
 
+
+// Memory tests measure retained heap as most desktop apps see it: G1 with 1 MB regions (heaps
+// under 4 GB), where any array of 512 KiB or more is a "humongous" object with its own regions.
+tasks.named<Test>("jvmTest") {
+    jvmArgs("-XX:+UseG1GC", "-XX:G1HeapRegionSize=1m")
+}
