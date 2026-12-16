@@ -4,6 +4,14 @@
 
 Guide for upgrading between Kodio versions.
 
+## 0.3.x to 0.4.0 {id="0-3-x-to-0-4-0"}
+
+### New file formats {id="0-4-0-file-formats"}
+
+- FLAC decoding adds `AudioFileFormat.Flac` and `AudioEncodingInfo.Compressed.Flac`.
+  Exhaustive `when` expressions over `AudioFileFormat` or
+  `AudioEncodingInfo.Compressed` need a branch for them, or an `else`.
+
 ## 0.2.x to 0.3.0 {id="0-2-x-to-0-3-0"}
 
 No source changes are required; these are behavior changes to be aware of.
