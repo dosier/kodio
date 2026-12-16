@@ -71,7 +71,7 @@ class AudioFileReader(
      * [AudioFlow.knownByteCount] is the PCM length the header announces, or null if it does
      * not say. For WAV, AIFF and AU it is exactly the whole sample frames the file holds, also
      * when the header gives no length or one past the end of the file. The flow never emits more: a file that decodes to more fails (after the announced
-     * part), unless the excess is small (a stray frame), which is dropped. A damaged or cut file
+     * part), unless the excess is at most one second (a stray frame), which is dropped. A damaged or cut file
      * can decode to less.
      *
      * Damage found while decoding is concealed or reported as for [read], but the error is
@@ -367,15 +367,16 @@ class AudioFileReader(
 
         /**
          * Called once [decoder] has produced [decoded] bytes, more than the [announced] length the
-         * flow published as [AudioFlow.knownByteCount]; nothing past [announced] is emitted. A
-         * small overrun (up to 1 % or one second, such as a stray frame after the counted ones)
-         * ends the flow normally: the rest is decoded and dropped. A larger one means the header is
-         * wrong (MP3 files joined with `cat` keep the first file's header), and the flow fails
-         * rather than drop the rest silently.
+         * flow published as [AudioFlow.knownByteCount]; nothing past [announced] is emitted. An
+         * overrun of up to one second (a stray frame after the counted ones) ends the flow
+         * normally: the rest is decoded and dropped. A larger one means the header is wrong (MP3
+         * files joined with `cat` keep the first file's header), and the flow fails rather than
+         * drop the rest silently. The limit does not grow with [announced]: a long file must not
+         * lose more than a stray frame that [read] would return.
          */
         private fun overrunError(decoder: StreamingPcmDecoder, announced: Long, decoded: Long): Throwable? {
             val format = decoder.format
-            val tolerance = maxOf(announced / 100, format.bytesPerFrame.toLong() * format.sampleRate)
+            val tolerance = format.bytesPerFrame.toLong() * format.sampleRate
             var total = decoded
             while (total - announced <= tolerance) {
                 val chunk = decoder.nextChunk()

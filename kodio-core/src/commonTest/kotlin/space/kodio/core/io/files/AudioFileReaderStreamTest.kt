@@ -9,11 +9,13 @@ import kotlinx.io.RawSource
 import kotlinx.io.buffered
 import space.kodio.core.AudioFlow
 import space.kodio.core.io.files.flac.FlacFixtures
+import space.kodio.core.io.files.flac.FlacTestEncoder
 import space.kodio.core.runRealTimeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -186,5 +188,21 @@ class AudioFileReaderStreamTest {
         val (pcm, failure) = collectUntilFailure(flow)
         assertNull(failure)
         assertEquals(flow.knownByteCount, pcm.size.toLong())
+    }
+
+    @Test
+    fun streamFailsOnAnOverrunOfMoreThanOneFrame() = runRealTimeTest {
+        // STREAMINFO is 5 frames (20480 samples, 2.6 s) short of 1024: under 1 % of the announced
+        // length, but more than a stray frame. Dropping it silently would make the stream lose
+        // audio that read() returns, so the flow fails after the announced part.
+        val block = 4096
+        val announced = 1024L * block
+        val header = FlacTestEncoder.streamHeader(8000, channels = 1, bitsPerSample = 8, blockSize = block, totalSamples = announced)
+        val frames = List(1024 + 5) { FlacFixtures.constantFrame(it, block, channels = 1, value = it % 7, bits = 8) }
+        val flow = AudioFileReader.stream(FlacFixtures.stream(frames, announced, header))
+        val known = assertNotNull(flow.knownByteCount)
+        val (pcm, failure) = collectUntilFailure(flow)
+        assertEquals(known, pcm.size.toLong())
+        assertTrue(failure is AudioFileReadError.InvalidFile, "failure: $failure")
     }
 }
