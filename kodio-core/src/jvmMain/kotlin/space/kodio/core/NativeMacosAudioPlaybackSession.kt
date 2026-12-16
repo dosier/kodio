@@ -138,7 +138,10 @@ internal class NativeMacosAudioPlaybackSession(
         return audioFlow.convertAudio(targetFormat)
     }
 
-    override suspend fun play() {
+    override suspend fun play() = startPlayback()
+
+    /** [play] without suspending, so [resume] can restart in the caller's thread. */
+    private fun startPlayback() {
         val source = _audioFlowHolder.value ?: return
 
         val epoch = beginPlay()
@@ -341,7 +344,8 @@ internal class NativeMacosAudioPlaybackSession(
         if (completionJob?.isActive != true && streamPrepared && ingestComplete) {
             if (needsFreshNativeStream(_state.value, _bufferedRange.value)) {
                 // Same as play() after Finished on long content: needs a new stream.
-                completionScope.launch { play() }
+                // Synchronous, so a pause()/stop() right after resume() still wins.
+                startPlayback()
                 return
             }
             replayFromRetainedBuffer(beginPlay())
