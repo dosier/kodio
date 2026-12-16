@@ -2,6 +2,8 @@ package space.kodio.core.io.files.flac
 
 import java.lang.management.ManagementFactory
 import kotlin.test.Test
+import kotlinx.io.asSource
+import kotlinx.io.buffered
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import space.kodio.core.io.files.AudioFileReader
@@ -63,5 +65,22 @@ class FlacMemoryTest {
         } finally {
             file.delete()
         }
+    }
+
+    @Test
+    fun headerReadFromSourceDoesNotHoldSkippedBlocks() {
+        // An 8 MiB PICTURE block between STREAMINFO and the Vorbis comments.
+        val tiny = FlacFixtures.tinyFlac()
+        val at = 4 + 4 + 34
+        val picture = 8 shl 20
+        val bytes = tiny.copyOf(at) +
+            byteArrayOf(6, (picture ushr 16).toByte(), (picture ushr 8).toByte(), picture.toByte()) +
+            ByteArray(picture) + tiny.copyOfRange(at, tiny.size)
+        fun read() = readFlacStreamHeader(java.io.ByteArrayInputStream(bytes).asSource().buffered())
+        read() // warm up
+        var header: FlacStreamHeader? = null
+        val allocated = allocatedBytes { header = read() }
+        assertEquals(parseFlacStreamHeader(bytes).firstFrameOffset, header!!.firstFrameOffset)
+        assertTrue(allocated < 1 shl 20, "readFlacStreamHeader allocated $allocated bytes past an 8 MiB picture")
     }
 }

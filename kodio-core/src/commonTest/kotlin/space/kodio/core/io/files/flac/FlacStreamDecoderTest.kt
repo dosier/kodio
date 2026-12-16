@@ -256,6 +256,60 @@ class FlacStreamDecoderTest {
         assertEquals(bytes.size - expected.firstFrameOffset, source.readByteArrayCount())
     }
 
+    /** [bytes] with a metadata block of [type] and [length] zero bytes inserted after STREAMINFO. */
+    private fun withBlock(bytes: ByteArray, type: Int, length: Int): ByteArray {
+        val at = 4 + 4 + 34 // "fLaC", STREAMINFO block header and body
+        val block = byteArrayOf(type.toByte(), (length ushr 16).toByte(), (length ushr 8).toByte(), length.toByte())
+        return bytes.copyOf(at) + block + ByteArray(length) + bytes.copyOfRange(at, bytes.size)
+    }
+
+    /** The [Throwable] message of [block], or null if it returned. */
+    private fun failure(block: () -> Unit): String? = try {
+        block()
+        null
+    } catch (e: FlacFormatException) {
+        e.message
+    }
+
+    @Test
+    fun headerReadFromSourceSkipsBlocksItDoesNotNeed() {
+        val id3 = byteArrayOf(0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 10) + ByteArray(10)
+        val cases = listOf(
+            withBlock(FlacFixtures.tinyFlac(), type = 1, length = 100_000), // PADDING
+            withBlock(FlacFixtures.tinyFlac(), type = 6, length = 70_000), // PICTURE
+            id3 + withBlock(FlacFixtures.tinyFlac(), type = 2, length = 5), // APPLICATION
+        )
+        for (bytes in cases) {
+            val source = bytes.asUncopiedSource()
+            val header = readFlacStreamHeader(source)
+            val expected = parseFlacStreamHeader(bytes)
+            assertEquals(expected.firstFrameOffset, header.firstFrameOffset)
+            assertEquals(expected.comments, header.comments)
+            assertEquals(bytes.size - expected.firstFrameOffset, source.readByteArrayCount())
+            assertContentEquals(FlacDecoder.decode(bytes).pcmBytes(), stream(bytes, windowBytes = 0).pcm)
+        }
+    }
+
+    @Test
+    fun headerReadFromSourceRejectsWhatTheArrayParserRejects() {
+        val tiny = FlacFixtures.tinyFlac()
+        val streamInfoFirst = tiny.copyOf().also { it[4] = 1 } // PADDING type where STREAMINFO must be
+        val cases = listOf(
+            withBlock(tiny, type = 1, length = 100_000).copyOf(60_000), // truncated in a skipped block
+            withBlock(tiny, type = 127, length = 3),
+            // An earlier error wins over a block cut off later.
+            withBlock(withBlock(tiny, type = 1, length = 100_000), type = 0, length = 0).copyOf(60_000),
+            streamInfoFirst,
+            byteArrayOf(0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 1, 0) + tiny.copyOf(50), // tag runs past the end
+            tiny.copyOf(44), // truncated in a block header
+        )
+        for (bytes in cases) {
+            val expected = failure { parseFlacStreamHeader(bytes) }
+            assertTrue(expected != null, "array parser accepted ${bytes.size} bytes")
+            assertEquals(expected, failure { readFlacStreamHeader(bytes.asUncopiedSource()) })
+        }
+    }
+
     @Test
     fun invalidHeaderFailsBeforeDecoding() {
         for (bytes in listOf(byteArrayOf(), "fLaC".encodeToByteArray(), FlacFixtures.tinyFlac().copyOf(20))) {
