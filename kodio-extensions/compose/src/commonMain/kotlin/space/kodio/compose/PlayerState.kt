@@ -227,7 +227,11 @@ class PlayerState internal constructor(
             }
 
             observePlayerState(player)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            // Don't leave the state stuck loading, which would keep the play button disabled.
+            _isLoading.value = false
+            throw e
+        } catch (e: Throwable) {
             logger.error(e) { "Error loading recording: ${e.message}" }
             stateMutex.withLock {
                 _error.value = AudioError.from(e)
@@ -291,7 +295,7 @@ class PlayerState internal constructor(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             logger.error(e) { "Error starting playback: ${e.message}" }
             _error.value = AudioError.from(e)
         }
@@ -367,7 +371,9 @@ class PlayerState internal constructor(
         try {
             player.load(source)
             _isReady.value = true
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             logger.error(e) { "Error reloading source recording: ${e.message}" }
             _error.value = AudioError.from(e)
         }
@@ -376,9 +382,12 @@ class PlayerState internal constructor(
     /**
      * Seeks within the loaded recording.
      *
-     * [progress] is normalized (`0f..1f`) over the full source duration.
-     * Prefers a platform-native [Player.seekTo] when the session returns
-     * [SeekResult.Applied]; otherwise falls back to reloading a clipped PCM
+     * [progress] is normalized (`0f..1f`) over the full source duration and
+     * goes to [Player.seekTo]. Every built-in session seeks in its playback
+     * buffer: a target outside it (for audio longer than the buffer, more than
+     * about 30 s behind the play position at the defaults) is rejected, playback
+     * does not move, and [progress] snaps back to the playing position. Only a
+     * session without transport seek falls back to reloading a clipped PCM
      * window via [AudioRecording.fromPcmBytes]. Rapid scrub updates cancel
      * prior in-flight seeks but preserve the play-through-seek intent from
      * the first press.
@@ -461,13 +470,20 @@ class PlayerState internal constructor(
                     if (transportBufferSeen || player.supportsTransportSeek ||
                         !player.bufferedRange.value.isEmpty
                     ) {
-                        // Out-of-window / pre-buffer on a transport session —
-                        // keep scrubber position but do not invent a clipped PCM timeline.
+                        // Out-of-window on a transport session: the seek was rejected
+                        // and playback did not move. Do not invent a clipped PCM
+                        // timeline; snap the scrubber back to the real position and
+                        // keep it tracking playback (the session stays Playing, so
+                        // observePlayerState will not restart the ticker for us).
                         transportBufferSeen = true
-                        _progress.floatValue = clamped
                         _resumeAfterSeek.value = false
+                        if (totalMs > 0L) {
+                            _progress.floatValue = (player.position.value.inWholeMilliseconds.toFloat() /
+                                totalMs.toFloat()).coerceIn(0f, 1f)
+                        }
+                        if (_isPlaying.value) startProgressTicker()
                         logger.debug {
-                            "seek Unsupported on transport session; skipping PCM fallback"
+                            "seek Unsupported on transport session; position unchanged"
                         }
                         return
                     }
@@ -499,7 +515,7 @@ class PlayerState internal constructor(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             logger.error(e) { "Error seeking: ${e.message}" }
             _resumeAfterSeek.value = false
             _isPlaying.value = false

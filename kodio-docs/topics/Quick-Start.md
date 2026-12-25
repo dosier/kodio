@@ -85,7 +85,7 @@ recording.saveAs(Path("my-recording.wav"))
 
 ## Compose UI {id="compose-ui"}
 
-Build a recording UI in a few lines:
+Build a recording UI in a few lines. `rememberRecorderState` comes from the `compose-recording` artifact:
 
 ```kotlin
 @Composable

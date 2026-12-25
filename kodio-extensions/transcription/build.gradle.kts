@@ -59,6 +59,7 @@ kotlin {
             dependencies {
                 // Kodio core for AudioFlow integration
                 implementation(projects.kodio.kodioCore)
+                api(projects.kodio.kodioRecording)
 
                 // Coroutines
                 implementation(libs.kotlinx.coroutines.core)

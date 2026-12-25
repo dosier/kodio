@@ -46,7 +46,7 @@ kodio-docs/
 
 ## Rules for Documentation Changes
 
-1. **Keep docs in sync with code.** When changing public API in `kodio-core` or `kodio-extensions`, update the corresponding topic page.
+1. **Keep docs in sync with code.** When changing public API in `kodio-core`, `kodio-recording` or `kodio-extensions`, update the corresponding topic page.
 2. **Register new pages in `k.tree`.** Every new `.md` file must have a `<toc-element>` entry in `k.tree` or it won't appear in navigation.
 3. **Use Writerside Markdown extensions.** Tabs, collapsible sections, code snippets with `src` attributes. Use the Writerside feature set, not raw GitHub-flavored Markdown.
 4. **Code examples must compile.** Prefer snippets extracted from `kodio-sample-app` or inline examples that match real API signatures.

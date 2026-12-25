@@ -48,7 +48,7 @@ With a recorder:
 val recorder = Kodio.recorder(quality = AudioQuality.Standard)
 ```
 
-In Compose:
+In Compose, with the [compose-recording](Recorder-State.md#dependency) artifact:
 
 ```kotlin
 val recorderState = rememberRecorderState(

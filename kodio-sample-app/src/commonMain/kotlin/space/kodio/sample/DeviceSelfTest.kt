@@ -11,6 +11,8 @@ import space.kodio.core.Channels
 import space.kodio.core.Endianness
 import space.kodio.core.IntBitDepth
 import space.kodio.core.Kodio
+import space.kodio.core.microphonePermission
+import space.kodio.core.record
 import space.kodio.core.Player
 import space.kodio.core.SampleEncoding
 import space.kodio.core.SampleLayout

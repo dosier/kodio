@@ -9,23 +9,29 @@ This page is a hand-written quick reference. For the full generated API document
 ## Kodio {id="kodio"}
 
 ```kotlin
-// Recording
-suspend fun record(duration: Duration, quality: AudioQuality = Default, device: Input? = null): AudioRecording
-suspend fun <T> record(quality: AudioQuality = Default, device: Input? = null, block: suspend (Recorder) -> T): T
-fun recorder(quality: AudioQuality = Default, device: Input? = null): Recorder
-
 // Playback
 suspend fun play(recording: AudioRecording, device: Output? = null)
 suspend fun <T> play(recording: AudioRecording, device: Output? = null, block: suspend (Player) -> T): T
 suspend fun play(audioFlow: AudioFlow, device: Output? = null)
-fun player(device: Output? = null): Player
+suspend fun player(device: Output? = null): Player
 
 // Devices (suspend)
-suspend fun listInputDevices(): List<AudioDevice.Input>
 suspend fun listOutputDevices(): List<AudioDevice.Output>
+```
+
+The recording entry points are extension functions in the `space.kodio:recording` artifact (package `space.kodio.core`, so files outside that package import them):
+
+```kotlin
+// Recording
+suspend fun Kodio.record(duration: Duration, quality: AudioQuality = Default, device: Input? = null, inputProcessing: InputProcessing = PlatformDefault): AudioRecording
+suspend fun <T> Kodio.record(quality: AudioQuality = Default, device: Input? = null, inputProcessing: InputProcessing = PlatformDefault, block: suspend (Recorder) -> T): T
+suspend fun Kodio.recorder(quality: AudioQuality = Default, device: Input? = null, inputProcessing: InputProcessing = PlatformDefault): Recorder
+
+// Devices
+suspend fun Kodio.listInputDevices(): List<AudioDevice.Input>
 
 // Permissions
-val microphonePermission: AudioPermissionManager
+val Kodio.microphonePermission: MicrophonePermission
 ```
 
 ## Recorder {id="recorder"}
@@ -176,20 +182,26 @@ AudioError.Unknown(originalCause)
 ## Compose {id="compose"}
 
 ```kotlin
-rememberRecorderState(quality?, device?, liveWaveformGain?, onRecordingComplete?)
+// compose
 rememberPlayerState(device?, onPlaybackComplete?)
 rememberPlayerState(recording, device?, onPlaybackComplete?)
 
 AudioWaveform(amplitudes, modifier?, style?, colors?, progress?, onProgressChange?, animate?, animationSpec?)
+
+// compose-recording
+rememberRecorderState(quality?, device?, liveWaveformGain?, inputProcessing?, onRecordingComplete?)
 ```
 
 ## Material 3 {id="material3"}
 
 ```kotlin
-RecordAudioButton(modifier?, state?, showWaveform?)
+// compose-material3
 PlayAudioButton(recording, modifier?, state?, showWaveform?)
-AudioPermissionButton(state, modifier?)
 ErrorDialog(error, onDismiss)
+
+// compose-material3-recording
+RecordAudioButton(modifier?, state?, showWaveform?)
+AudioPermissionButton(state, modifier?)
 ```
 
 ## Transcription {id="transcription"}

@@ -5,8 +5,12 @@ import java.io.File
 
 private val logger = namedLogger("NativeLibLoader")
 
-@Suppress("UnsafeDynamicallyLoadedCode")
-internal fun loadNativeLibraryFromJar(name: String): Boolean {
+@InternalKodioApi
+fun extractNativeLibraryFromJar(
+    name: String,
+    anchor: Class<*>,
+    resourceRoot: String = "/space/kodio/core",
+): String? {
     val osName = System.getProperty("os.name").lowercase()
     val osArch = System.getProperty("os.arch").lowercase()
 
@@ -24,14 +28,14 @@ internal fun loadNativeLibraryFromJar(name: String): Boolean {
     }
 
     if (libPath == null || libName == null) {
-        logger.warn { "Native permissions library not supported on this platform: $osName ($osArch)" }
-        return false
+        logger.warn { "Native library $name not supported on this platform: $osName ($osArch)" }
+        return null
     }
 
     try {
         // The resource path must be absolute from the JAR root
-        val fullResourcePath = "/space/kodio/core/$libPath"
-        val resourceStream = JvmAudioPermissionManager::class.java.getResourceAsStream(fullResourcePath)
+        val fullResourcePath = "$resourceRoot/$libPath"
+        val resourceStream = anchor.getResourceAsStream(fullResourcePath)
             ?: throw UnsatisfiedLinkError("Cannot find native library in JAR at: $fullResourcePath")
 
         val tempFile = File.createTempFile("lib", libName)
@@ -39,11 +43,23 @@ internal fun loadNativeLibraryFromJar(name: String): Boolean {
 
         resourceStream.use { input -> tempFile.outputStream().use { it.write(input.readBytes()) } }
 
-        System.load(tempFile.absolutePath)
-        return true
-    } catch (e: Exception) {
-        logger.error(e) { "Failed to load native library: ${e.message}" }
+        return tempFile.absolutePath
+    } catch (e: Throwable) {
+        logger.error(e) { "Failed to extract native library: ${e.message}" }
     }
 
-    return false
+    return null
+}
+
+/** Extracts and loads one of kodio-core's own native libraries. */
+@Suppress("UnsafeDynamicallyLoadedCode")
+internal fun loadNativeLibraryFromJar(name: String): Boolean {
+    val path = extractNativeLibraryFromJar(name, NativeMacosLib::class.java) ?: return false
+    return try {
+        System.load(path)
+        true
+    } catch (e: Throwable) {
+        logger.error(e) { "Failed to load native library: ${e.message}" }
+        false
+    }
 }

@@ -15,8 +15,11 @@ plugins {
 
 dependencies {
     dokka(project(":kodio-core"))
+    dokka(project(":kodio-recording"))
     dokka(project(":kodio-extensions:compose"))
+    dokka(project(":kodio-extensions:compose-recording"))
     dokka(project(":kodio-extensions:compose-material3"))
+    dokka(project(":kodio-extensions:compose-material3-recording"))
     dokka(project(":kodio-extensions:ktor"))
     dokka(project(":kodio-extensions:transcription"))
     dokka(project(":kodio-native:audio-permissions"))

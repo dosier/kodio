@@ -95,12 +95,10 @@ internal class NativeMacosAudioPlaybackSession(
     }
 
     override suspend fun load(audioFlow: AudioFlow) {
+        // The new flow replaces the old generation: end its native stream so an
+        // ingest blocked in a backpressured append returns and releases its producer.
+        endGeneration()
         _audioFlowHolder.value = audioFlow
-        streamPrepared = false
-        ingestComplete = false
-        ingestFailure = null
-        _position.value = Duration.ZERO
-        _bufferedRange.value = BufferedRange.Empty
         _state.value = AudioPlaybackSession.State.Ready
         logger.info {
             "load(): deferred stream prepare format=${audioFlow.format} " +
@@ -140,7 +138,10 @@ internal class NativeMacosAudioPlaybackSession(
         return audioFlow.convertAudio(targetFormat)
     }
 
-    override suspend fun play() {
+    override suspend fun play() = startPlayback()
+
+    /** [play] without suspending, so [resume] can restart in the caller's thread. */
+    private fun startPlayback() {
         val source = _audioFlowHolder.value ?: return
 
         val epoch = beginPlay()
@@ -153,8 +154,23 @@ internal class NativeMacosAudioPlaybackSession(
             return
         }
 
-        // Retained native transport buffer: do not re-begin / re-ingest a drained cold flow.
+        // Play again after Finished, but the native ring no longer holds the start
+        // (content over the buffer cap). The native stream is channel-backed and
+        // single-use: replaying it would re-collect a closed channel and play
+        // nothing. Begin a new native stream and re-feed it from the source flow.
         if (streamPrepared && ingestComplete) {
+            pollTransportClocks()
+            if (needsFreshNativeStream(_state.value, _bufferedRange.value)) {
+                logger.debug { "play after Finished: ring dropped the start; re-begin native stream" }
+                streamPrepared = false
+                ingestComplete = false
+            }
+        }
+
+        // Retained native transport buffer: do not re-begin / re-ingest a drained cold flow.
+        // Ingest still running (play() while paused on long content whose native
+        // ingest waits for playback) is the same stream: continue, do not re-feed it.
+        if (streamPrepared && (ingestComplete || ingestJob?.isActive == true)) {
             replayFromRetainedBuffer(epoch)
             return
         }
@@ -197,6 +213,7 @@ internal class NativeMacosAudioPlaybackSession(
                         }
                     }
                 }
+                ensureActive() // a cancelled ingest must not end a newer stream
                 endNativeStream()
                 ingestComplete = true
                 val known = normalized.knownByteCount
@@ -211,7 +228,8 @@ internal class NativeMacosAudioPlaybackSession(
                     }
                 }
             }.onFailure {
-                if (it is CancellationException) return@onFailure
+                // A cancelled ingest must not fail or end a newer stream.
+                if (it is CancellationException || !isActive) return@onFailure
                 logger.error(it) { "native ingest failed after chunks=$chunks bytesFed=$bytesFed: ${it.message}" }
                 // End the native stream so the already-fed PCM plays out and
                 // await_completion returns; otherwise playback waits forever.
@@ -325,6 +343,12 @@ internal class NativeMacosAudioPlaybackSession(
         // After Finished (+ seek → Paused) no completion watcher is running:
         // restart from the retained native buffer so Finished is reported again.
         if (completionJob?.isActive != true && streamPrepared && ingestComplete) {
+            if (needsFreshNativeStream(_state.value, _bufferedRange.value)) {
+                // Same as play() after Finished on long content: needs a new stream.
+                // Synchronous, so a pause()/stop() right after resume() still wins.
+                startPlayback()
+                return
+            }
             replayFromRetainedBuffer(beginPlay())
             return
         }
@@ -335,6 +359,15 @@ internal class NativeMacosAudioPlaybackSession(
     }
 
     override fun stop() {
+        endGeneration()
+        _state.value = AudioPlaybackSession.State.Idle
+    }
+
+    /**
+     * Ends the current play generation and its native stream. The native stop
+     * cancels the ingest channel, which fails an append blocked on backpressure.
+     */
+    private fun endGeneration() {
         abandonPlay()
         completionJob?.cancel()
         completionJob = null
@@ -342,7 +375,6 @@ internal class NativeMacosAudioPlaybackSession(
         ingestJob = null
         stopPositionPolling()
         NativeMacosLib.macos_playback_session_stop.invokeExact(nativeMemSeq)
-        _state.value = AudioPlaybackSession.State.Idle
         streamPrepared = false
         ingestComplete = false
         ingestFailure = null
@@ -385,6 +417,10 @@ internal class NativeMacosAudioPlaybackSession(
     }
 
     private fun beginNativeStream(audioFlow: AudioFlow) {
+        // A new stream ends the previous one's ingest: it must never feed (or end)
+        // the new stream, nor pass for the new stream's ingest in play().
+        ingestJob?.cancel()
+        ingestJob = null
         val fmt = audioFlow.format
         logger.info {
             "begin_stream format=$fmt sampleRate=${fmt.sampleRate} channels=${fmt.channels} " +
@@ -475,6 +511,21 @@ internal class NativeMacosAudioPlaybackSession(
 
     private fun isCurrentPlay(epoch: Int): Boolean =
         intent.value == PlayIntent(epoch, wantPlaying = true)
+
+    internal companion object {
+        /**
+         * `true` when "play again" after [AudioPlaybackSession.State.Finished] cannot
+         * reuse the retained native buffer because it no longer starts at 0 (the
+         * native ring kept only the tail of content over the buffer cap).
+         */
+        fun needsFreshNativeStream(
+            state: AudioPlaybackSession.State,
+            bufferedRange: BufferedRange,
+        ): Boolean =
+            state is AudioPlaybackSession.State.Finished &&
+                !bufferedRange.isEmpty &&
+                bufferedRange.start > Duration.ZERO
+    }
 
     private fun ensurePausedIfStillDesired() {
         if (intent.value.wantPlaying) return

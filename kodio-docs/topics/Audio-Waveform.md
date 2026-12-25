@@ -11,7 +11,7 @@
 
 ## Basic usage {id="usage"}
 
-Connect to `RecorderState.liveAmplitudes` for real-time visualization during recording:
+Connect to `RecorderState.liveAmplitudes` for real-time visualization during recording. `rememberRecorderState` comes from the [compose-recording](Recorder-State.md#dependency) artifact:
 
 ```kotlin
 val recorderState = rememberRecorderState()
@@ -204,7 +204,7 @@ Set `animate = false` to snap amplitudes without animation.
 
 ## Full example {id="example"}
 
-A recording screen with a mirrored waveform:
+A recording screen with a mirrored waveform. It also needs the [compose-recording](Recorder-State.md#dependency) artifact:
 
 ```kotlin
 @Composable

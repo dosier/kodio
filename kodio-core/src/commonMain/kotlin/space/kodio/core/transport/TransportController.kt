@@ -2,6 +2,7 @@
 
 package space.kodio.core.transport
 
+import kotlinx.coroutines.channels.Channel
 import space.kodio.core.PlaybackBufferConfig
 import space.kodio.core.SeekResult
 import space.kodio.core.pcmSeekByteOffset
@@ -23,6 +24,28 @@ private val logger = namedLogger("TransportController")
  * a future clamped result type is intentionally not used here. Known-finite
  * content may seek ahead of ingest (pending cursor); live/unbounded content
  * may not.
+ *
+ * ## Ingest backpressure
+ *
+ * Known-finite content that does not fit the growable cap gets a
+ * [PlaybackBufferMode.Ring]. Ingest must then use [appendAwaitingSpace], which
+ * never writes past `readCursor + capacity - rewindReserve` and suspends until
+ * [feed] (or a forward seek) frees space. The ring therefore never evicts audio
+ * that has not played yet: playback starts at offset 0 and every byte reaches
+ * the sink. The last `rewindReserve` bytes (half the ring) are kept behind the
+ * cursor so short backward seeks still work during playback; the other half is
+ * look-ahead.
+ * Live/unbounded content (`knownByteCount == null`) keeps evict-oldest: ingest
+ * never waits, and a reader that falls behind is clamped forward.
+ *
+ * Seek on a backpressured ring:
+ * - inside [PlaybackBuffer.bufferedRange] (about half a ring back, half ahead
+ *   during steady playback): applied.
+ * - ahead of [PlaybackBuffer.writePosition] (up to the expected end): applied as
+ *   a pending cursor. Ingest may now run up to `target + capacity - rewindReserve`,
+ *   so it keeps decoding; the audio it writes before the target ages out of the ring.
+ * - behind the ring start (already evicted): [SeekResult.Unsupported]. The cursor
+ *   does not move. Re-reading the source is the session's job, not this class's.
  *
  * [seekEpoch] is independent of session-level `playEpoch` (BaseAudioPlaybackSession):
  * bumping seek abandons in-flight device writes without cancelling an in-flight
@@ -46,6 +69,33 @@ internal class TransportController(
     private val ingestCompleteAtomic = AtomicBoolean(false)
     private val finishedAtomic = AtomicBoolean(false)
     private val ingestFailureRef = AtomicReference<Throwable?>(null)
+
+    /** Ring capacity when ingest must wait for the reader; `null` = never wait. */
+    private val backpressureCapacity: Long? =
+        (buffer.mode as? PlaybackBufferMode.Ring)?.capacityBytes?.takeIf { knownByteCount != null }
+
+    /**
+     * Bytes ingest leaves behind the read cursor on a backpressured ring (half the
+     * capacity, frame-aligned), so a short rewind stays inside the buffer.
+     */
+    private val rewindReserve: Long =
+        backpressureCapacity?.let { cap ->
+            val bpf = buffer.format.bytesPerFrame.coerceAtLeast(1).toLong()
+            (cap / 2 / bpf) * bpf
+        } ?: 0L
+
+    /**
+     * Guards the "how far may ingest write" decision against a concurrent backward
+     * seek. Without it a seek could pass its range check, then lose its target to a
+     * write that was sized against the old (later) cursor.
+     */
+    private val spaceLock = SpinLock()
+
+    /** End of the region ingest has been allowed to write (guarded by [spaceLock]). */
+    private var reservedWriteEnd: Long = 0L
+
+    /** Conflated wake-up for [appendAwaitingSpace]; sent whenever space may have grown. */
+    private val spaceFreed = Channel<Unit>(Channel.CONFLATED)
 
     private val feedScratch: ByteArray =
         ByteArray(
@@ -81,12 +131,54 @@ internal class TransportController(
     val ingestFailure: Throwable?
         get() = ingestFailureRef.load()
 
+    /** `true` when [appendAwaitingSpace] can suspend (known-finite content in a ring). */
+    val hasBackpressure: Boolean
+        get() = backpressureCapacity != null
+
     /**
-     * Append converted PCM (ingest path). Does not move the read cursor.
+     * Append converted PCM without waiting. On a ring this may evict audio the
+     * reader has not played (the cursor is then clamped forward). Ingest of a
+     * whole flow should use [appendAwaitingSpace]. Does not move the read cursor.
      */
     fun append(chunk: ByteArray) {
         buffer.append(chunk)
         clampCursorIfEvicted()
+    }
+
+    /**
+     * Ingest path. Appends [chunk], suspending while a backpressured ring has no
+     * room ahead of the read cursor (see the class KDoc). Without backpressure
+     * this is [append]. Cancellable while suspended; a partially written chunk
+     * stays written.
+     */
+    suspend fun appendAwaitingSpace(chunk: ByteArray) {
+        val capacity = backpressureCapacity ?: run {
+            append(chunk)
+            return
+        }
+        var src = 0
+        while (src < chunk.size) {
+            val n = reserveWriteSpace(chunk.size - src, capacity)
+            if (n == 0) {
+                spaceFreed.receive()
+                continue
+            }
+            buffer.append(chunk, src, n)
+            src += n
+        }
+    }
+
+    private fun reserveWriteSpace(wanted: Int, capacity: Long): Int =
+        spaceLock.withLock {
+            val writePos = buffer.writePosition
+            val free = readCursorAtomic.load() + capacity - rewindReserve - writePos
+            val n = free.coerceIn(0L, wanted.toLong()).toInt()
+            if (n > 0) reservedWriteEnd = writePos + n
+            n
+        }
+
+    private fun signalSpaceFreed() {
+        if (backpressureCapacity != null) spaceFreed.trySend(Unit)
     }
 
     fun markIngestComplete() {
@@ -121,14 +213,38 @@ internal class TransportController(
         if (bpf <= 0 || format.sampleRate <= 0) return SeekResult.Unsupported
 
         val target = frameAlignedByteOffset(position, format, knownByteCount)
-        val range = buffer.bufferedRange
-        val writePos = buffer.writePosition
-
         if (target < 0L) return SeekResult.Unsupported
 
+        // Decide and move the cursor atomically w.r.t. ingest's space reservation;
+        // epoch bump + device flush happen outside the (spin) lock.
+        val result = spaceLock.withLock { decideSeek(position, target, bpf) }
+        if (result.isApplied) {
+            val epoch = seekEpochAtomic.addAndFetch(1L)
+            finishedAtomic.store(false)
+            sink.flush(epoch)
+            signalSpaceFreed()
+            logger.debug { "seek applied cursor=$target epoch=$epoch" }
+        }
+        return result
+    }
+
+    /**
+     * Called under [spaceLock]. Stores the cursor when the seek is accepted;
+     * [seekTo] then bumps the epoch and flushes.
+     */
+    private fun decideSeek(position: Duration, target: Long, bpf: Int): SeekResult {
+        val range = buffer.bufferedRange
+        val writePos = buffer.writePosition
+        // On a backpressured ring, ingest may be mid-copy up to reservedWriteEnd,
+        // overwriting everything below `reservedWriteEnd - capacity`.
+        val overwriteFloor = backpressureCapacity?.let { reservedWriteEnd - it } ?: Long.MIN_VALUE
+
         // Evicted history / before retained window.
-        if (writePos > 0L && target < range.first) {
-            logger.debug { "seekTo($position) -> Unsupported (evicted target=$target range=$range)" }
+        if ((writePos > 0L && target < range.first) || target < overwriteFloor) {
+            logger.debug {
+                "seekTo($position) -> Unsupported (evicted target=$target range=$range " +
+                    "overwriteFloor=$overwriteFloor)"
+            }
             return SeekResult.Unsupported
         }
         if (writePos == 0L && target > 0L && knownByteCount == null) {
@@ -137,22 +253,16 @@ internal class TransportController(
         }
 
         when {
-            target < writePos -> {
-                // Inside retained data (or at 0 on empty growable before first append).
-                if (writePos > 0L && target < range.first) return SeekResult.Unsupported
-                applySeek(target)
-                return SeekResult.Applied
-            }
-            target == writePos && writePos == 0L -> {
-                // Seek to start before any ingest.
-                applySeek(0L)
+            target < writePos || target == 0L -> {
+                // Inside retained data, or the start (also before any ingest).
+                readCursorAtomic.store(target)
                 return SeekResult.Applied
             }
             knownByteCount != null -> {
                 val expectedEnd = frameAlignDown(knownByteCount, bpf)
                 if (target <= expectedEnd) {
                     // Pending cursor: wait for ingest (same path as underrun).
-                    applySeek(target)
+                    readCursorAtomic.store(target)
                     logger.debug {
                         "seekTo($position) -> Applied pending cursor=$target writePos=$writePos"
                     }
@@ -203,8 +313,10 @@ internal class TransportController(
             return 0
         }
 
-        // Abandon if a seek landed while we were copying.
-        if (seekEpochAtomic.load() != epoch) return 0
+        // Abandon if a seek landed while we were copying. Check the cursor too: a seek
+        // stores it before bumping the epoch, and on a backpressured ring the moved
+        // cursor already lets ingest overwrite the region we just copied.
+        if (seekEpochAtomic.load() != epoch || readCursorAtomic.load() != cursor) return 0
 
         sink.write(
             data = feedScratch,
@@ -217,6 +329,7 @@ internal class TransportController(
         // Advance only if the cursor is still ours (seek replaces it explicitly).
         if (seekEpochAtomic.load() != epoch) return 0
         if (!readCursorAtomic.compareAndSet(cursor, cursor + n.toLong())) return 0
+        signalSpaceFreed()
 
         maybeFinish()
         logger.trace { "feed wrote=$n cursor=${cursor + n} epoch=$epoch" }
@@ -237,14 +350,6 @@ internal class TransportController(
             total += n
         }
         return total
-    }
-
-    private fun applySeek(target: Long) {
-        readCursorAtomic.store(target)
-        val epoch = seekEpochAtomic.addAndFetch(1L)
-        finishedAtomic.store(false)
-        sink.flush(epoch)
-        logger.debug { "applySeek cursor=$target epoch=$epoch" }
     }
 
     private fun clampCursorIfEvicted() {
