@@ -10,6 +10,10 @@ import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileWriteError
+import space.kodio.core.io.files.ChunkedPcmWriter
+import space.kodio.core.io.files.PcmPassThroughStream
+import space.kodio.core.io.files.StreamingPcmDecoder
+import space.kodio.core.io.files.readAllToAudioSource
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.metadata.AudioTags
@@ -130,26 +134,62 @@ private fun loadAndSwapPayload(from: AudioSource, bytesPerSample: Int): ByteArra
     return pcmBytes.swapEndianness(bytesPerSample)
 }
 
-internal fun readAiff(from: Source): AudioSource {
-    val result = scanAiff(from, loadData = true)
-    return result.audioSource
-        ?: throw AudioFileReadError.InvalidFile("No SSND chunk found in AIFF file.")
+internal fun readAiff(from: Source): AudioSource =
+    openAiffStream(from, { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }).readAllToAudioSource()
+
+/**
+ * Reads the AIFF/AIFF-C header from [from] and returns a decoder that passes the `SSND` samples
+ * through in chunks of about [chunkBytes], converted to little-endian; see
+ * [space.kodio.core.io.files.AudioFileCodec.openStream].
+ */
+internal fun openAiffStream(
+    from: Source,
+    chunkBytes: (AudioFormat) -> Int,
+    inputBytes: Long? = null,
+): StreamingPcmDecoder {
+    val header = scanAiff(from)
+    val bytesPerFrame = (header.bitsPerSample / 8).toLong() * header.numChannels
+    if (header.pcmBytes % bytesPerFrame != 0L)
+        throw AudioFileReadError.InvalidFile("SSND PCM size is not aligned to frames.")
+    if (header.pcmBytes / bytesPerFrame != header.numSampleFrames)
+        throw AudioFileReadError.InvalidFile(
+            "SSND frame count mismatch: COMM says ${header.numSampleFrames}, data implies ${header.pcmBytes / bytesPerFrame}."
+        )
+    val format = AudioFormat(
+        sampleRate = header.sampleRate,
+        channels = Channels.fromInt(header.numChannels),
+        encoding = header.encoding,
+    )
+    return PcmPassThroughStream(
+        source = from,
+        format = format,
+        dataBytes = header.pcmBytes,
+        chunkBytes = chunkBytes(format),
+        bigEndianSampleBytes = if (header.littleEndian) 0 else header.bitsPerSample / 8,
+        label = "AIFF",
+        dataOffset = header.dataOffset,
+        inputBytes = inputBytes,
+    )
 }
 
 internal fun readAiffMetadata(from: Source): AudioFileMetadata {
-    val result = scanAiff(from, loadData = false)
+    val result = scanAiff(from)
     return result.toFileMetadata()
 }
 
-private data class AiffScanResult(
-    val formType: String,
+private class AiffHeader(
     val numChannels: Int,
     val numSampleFrames: Long,
     val bitsPerSample: Int,
     val sampleRate: Int,
     val encoding: SampleEncoding,
+    /** AIFF-C `sowt`: the samples are little-endian already. */
+    val littleEndian: Boolean,
+    /** Bytes of sample data the `SSND` chunk holds. */
+    val pcmBytes: Long,
+    /** Bytes of the file before the first sample. */
+    val dataOffset: Long,
     val tags: AudioTags,
-    val audioSource: AudioSource?,
 ) {
     fun toFileMetadata(): AudioFileMetadata {
         val sampleEncoding = when (encoding) {
@@ -173,7 +213,8 @@ private data class AiffScanResult(
     }
 }
 
-private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
+/** Reads the FORM header and the chunks up to the `SSND` samples, leaving [from] at the first sample. */
+private fun scanAiff(from: Source): AiffHeader {
     val formId: String
     val formSize: Long
     val formType: String
@@ -198,6 +239,7 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
     var compressionType: String? = null
     val textChunks = mutableMapOf<String, String>()
     var innerRemaining = formSize - 4L
+    var offset = 12L
 
     while (innerRemaining >= 8L) {
         val chunkId: String
@@ -209,14 +251,16 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
             throw AudioFileReadError.InvalidFile("Unexpected end of file inside AIFF container.", cause = e)
         }
         innerRemaining -= 8L
+        offset += 8L
         if (chunkSize > innerRemaining)
             throw AudioFileReadError.InvalidFile("AIFF chunk '$chunkId' extends past FORM data.")
+        val padded = chunkSize + (chunkSize and 1L)
 
         when (chunkId) {
             "COMM" -> {
-                val expectedSize = if (isAifc) COMM_SIZE_AIFC else COMM_SIZE_AIFF
-                if (chunkSize != expectedSize)
-                    throw AudioFileReadError.InvalidFile("COMM chunk must be $expectedSize bytes, got $chunkSize.")
+                val minSize = if (isAifc) COMM_SIZE_AIFC else COMM_SIZE_AIFF
+                if (chunkSize < minSize)
+                    throw AudioFileReadError.InvalidFile("COMM chunk must be at least $minSize bytes, got $chunkSize.")
                 try {
                     numChannels = from.readUInt16Be()
                     numSampleFrames = from.readIntBe().toLong() and 0xFFFFFFFFL
@@ -225,19 +269,14 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
                     if (isAifc) {
                         compressionType = from.readString(4)
                     }
+                    // AIFF-C follows the type with its name (a Pascal string), and the chunk is padded.
+                    from.skip(padded - minSize)
                 } catch (e: Exception) {
                     throw AudioFileReadError.InvalidFile("Failed to read COMM chunk.", cause = e)
                 }
                 if (numChannels <= 0 || numChannels > 2)
                     throw AudioFileReadError.UnsupportedFormat("AIFF channel count $numChannels is not supported (only 1 or 2).")
-                if (numSampleFrames > Int.MAX_VALUE.toLong())
-                    throw AudioFileReadError.UnsupportedFormat("COMM numSampleFrames is too large.")
                 commFound = true
-                innerRemaining -= chunkSize
-                if (chunkSize and 1L == 1L) {
-                    from.skip(1)
-                    innerRemaining -= 1L
-                }
             }
             "SSND" -> {
                 if (!commFound)
@@ -245,10 +284,10 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
                 if (chunkSize < 8L)
                     throw AudioFileReadError.InvalidFile("SSND chunk too small.")
 
-                val offset: Long
+                val dataOffset: Long
                 val blockSize: Long
                 try {
-                    offset = from.readIntBe().toLong() and 0xFFFFFFFFL
+                    dataOffset = from.readIntBe().toLong() and 0xFFFFFFFFL
                     blockSize = from.readIntBe().toLong() and 0xFFFFFFFFL
                 } catch (e: Exception) {
                     throw AudioFileReadError.InvalidFile("Failed to read SSND chunk header.", cause = e)
@@ -256,11 +295,9 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
                 if (blockSize != 0L)
                     throw AudioFileReadError.UnsupportedFormat("Non-zero SSND blockSize is not supported.")
                 val waveBytes = chunkSize - 8L
-                if (offset > waveBytes)
+                if (dataOffset > waveBytes)
                     throw AudioFileReadError.InvalidFile("SSND offset exceeds chunk sound data.")
-                val pcmLength = (waveBytes - offset).toInt()
-                if (pcmLength.toLong() != waveBytes - offset)
-                    throw AudioFileReadError.UnsupportedFormat("SSND PCM length is too large.")
+                val pcmLength = waveBytes - dataOffset
 
                 val sampleRateDouble = try {
                     readExtended80BitFloat(rateBytes)
@@ -274,52 +311,22 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
 
                 val sampleRate = sampleRateDouble.roundToInt()
                 val encoding = aiffEncoding(isAifc, compressionType, bitsPerSample)
-                val bytesPerSample = bitsPerSample / 8
-
-                val audioSource = if (loadData) {
-                    val rawPcm: ByteArray
-                    try {
-                        if (offset > 0L) from.skip(offset)
-                        val buf = Buffer()
-                        from.readTo(buf, pcmLength.toLong())
-                        rawPcm = buf.readByteArray()
-                        if (chunkSize and 1L == 1L) from.skip(1)
-                    } catch (e: Exception) {
-                        throw AudioFileReadError.IO(e)
-                    }
-
-                    val expectedFrames = if (bytesPerSample > 0) rawPcm.size / (bytesPerSample * numChannels) else 0
-                    if (rawPcm.size % (bytesPerSample * numChannels) != 0)
-                        throw AudioFileReadError.InvalidFile("SSND PCM size is not aligned to frames.")
-                    if (expectedFrames.toLong() != numSampleFrames)
-                        throw AudioFileReadError.InvalidFile(
-                            "SSND frame count mismatch: COMM says $numSampleFrames, data implies $expectedFrames."
-                        )
-                    val pcmLe = rawPcm.swapEndianness(bytesPerSample)
-                    val format = AudioFormat(
-                        sampleRate = sampleRate,
-                        channels = Channels.fromInt(numChannels),
-                        encoding = encoding,
-                    )
-                    AudioSource.of(format, Buffer().apply { write(pcmLe) })
-                } else {
-                    from.skip(waveBytes - offset)
-                    if (chunkSize and 1L == 1L) from.skip(1)
-                    null
+                try {
+                    if (dataOffset > 0L) from.skip(dataOffset)
+                } catch (e: Exception) {
+                    throw AudioFileReadError.IO(e)
                 }
 
-                innerRemaining -= chunkSize
-                if (chunkSize and 1L == 1L) innerRemaining -= 1L
-
-                return AiffScanResult(
-                    formType = formType,
+                return AiffHeader(
                     numChannels = numChannels,
                     numSampleFrames = numSampleFrames,
                     bitsPerSample = bitsPerSample,
                     sampleRate = sampleRate,
                     encoding = encoding,
+                    littleEndian = isAifc && compressionType == "sowt",
+                    pcmBytes = pcmLength,
+                    dataOffset = offset + 8L + dataOffset,
                     tags = aiffTextToTags(textChunks),
-                    audioSource = audioSource,
                 )
             }
             "NAME", "AUTH", "ANNO" -> {
@@ -333,8 +340,6 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
                 } else {
                     from.skipChunkPadded(chunkSize)
                 }
-                innerRemaining -= chunkSize
-                if (chunkSize and 1L == 1L) innerRemaining -= 1L
             }
             else -> {
                 try {
@@ -342,10 +347,10 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
                 } catch (e: Exception) {
                     throw AudioFileReadError.IO(e)
                 }
-                innerRemaining -= chunkSize
-                if (chunkSize and 1L == 1L) innerRemaining -= 1L
             }
         }
+        innerRemaining -= padded
+        offset += padded
     }
     throw AudioFileReadError.InvalidFile("No SSND chunk found in AIFF file.")
 }
@@ -353,7 +358,8 @@ private fun scanAiff(from: Source, loadData: Boolean): AiffScanResult {
 private fun aiffEncoding(isAifc: Boolean, compressionType: String?, bitsPerSample: Int): SampleEncoding {
     if (isAifc) {
         return when (compressionType) {
-            "NONE" -> aiffPcmIntEncoding(bitsPerSample)
+            // "sowt" is little-endian, the others big-endian; openAiffStream swaps those.
+            "NONE", "twos", "sowt" -> aiffPcmIntEncoding(bitsPerSample)
             "fl32" -> {
                 if (bitsPerSample != 32)
                     throw AudioFileReadError.InvalidFile("AIFC fl32 expects 32 bits per sample, got $bitsPerSample.")

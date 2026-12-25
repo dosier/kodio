@@ -32,8 +32,17 @@ internal interface PlaybackBuffer {
     /** Next append offset (absolute, never decreases). */
     val writePosition: Long
 
-    /** Always accepts the whole chunk: growable grows, ring evicts oldest. */
-    fun append(chunk: ByteArray)
+    /**
+     * Always accepts the whole chunk: growable grows, ring evicts oldest.
+     *
+     * The ring itself never waits for the reader. Backpressure for on-demand
+     * content lives in [TransportController.appendAwaitingSpace], which only
+     * hands the ring as many bytes as fit ahead of the read cursor.
+     */
+    fun append(chunk: ByteArray) = append(chunk, 0, chunk.size)
+
+    /** Appends `chunk[offset until offset + length]`; see [append]. */
+    fun append(chunk: ByteArray, offset: Int, length: Int)
 
     /**
      * Copies up to [length] retained bytes at absolute [at] into [dst].
@@ -111,12 +120,14 @@ internal class RingPlaybackBuffer(
 
     override fun contains(byteOffset: Long): Boolean = byteOffset in bufferedRange
 
-    override fun append(chunk: ByteArray) {
-        if (chunk.isEmpty()) return
+    override fun append(chunk: ByteArray, offset: Int, length: Int) {
+        requireChunkBounds(chunk, offset, length)
+        if (length == 0) return
         val acquire = BufferAcquire()
-        var src = 0
-        while (src < chunk.size) {
-            val n = acquireWrite(chunk.size - src, acquire)
+        val end = offset + length
+        var src = offset
+        while (src < end) {
+            val n = acquireWrite(end - src, acquire)
             if (n <= 0) break
             chunk.copyInto(acquire.slab, acquire.offset, src, src + n)
             commitWrite(n)
@@ -139,7 +150,8 @@ internal class RingPlaybackBuffer(
             written += n
             cursor += n
         }
-        // The writer never waits for the reader: if it lapped us during the copy,
+        // The ring never waits for the reader (live ingest, or a non-waiting
+        // TransportController.append): if the writer lapped us during the copy,
         // part of dst holds newer audio. Report nothing so the caller treats it as
         // eviction (TransportController clamps the cursor and counts an underrun).
         if (written > 0 && at < bufferedRange.first) return 0
@@ -214,14 +226,15 @@ internal class GrowablePlaybackBuffer(
 
     override fun contains(byteOffset: Long): Boolean = byteOffset in bufferedRange
 
-    override fun append(chunk: ByteArray) {
-        if (chunk.isEmpty()) return
+    override fun append(chunk: ByteArray, offset: Int, length: Int) {
+        requireChunkBounds(chunk, offset, length)
+        if (length == 0) return
         lock.withLock {
-            ensureCapacity(writePos.load() + chunk.size)
+            ensureCapacity(writePos.load() + length)
             val slab = storage.load()
             val wp = writePos.load().toInt()
-            chunk.copyInto(slab, wp)
-            writePos.addAndFetch(chunk.size.toLong())
+            chunk.copyInto(slab, wp, offset, offset + length)
+            writePos.addAndFetch(length.toLong())
         }
     }
 
@@ -308,6 +321,12 @@ internal class GrowablePlaybackBuffer(
             val hint = reserveBytes.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
             return hint.coerceAtLeast(256)
         }
+    }
+}
+
+private fun requireChunkBounds(chunk: ByteArray, offset: Int, length: Int) {
+    require(offset >= 0 && length >= 0 && offset + length <= chunk.size) {
+        "chunk bounds offset=$offset length=$length size=${chunk.size}"
     }
 }
 

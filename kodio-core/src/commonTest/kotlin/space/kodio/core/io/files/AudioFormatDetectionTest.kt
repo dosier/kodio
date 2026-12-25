@@ -34,6 +34,14 @@ class AudioFormatDetectionTest {
     }
 
     @Test
+    fun mpegLikeBytesInWavDataDoNotMakeDetectionAmbiguous() {
+        val wav = tinyWav()
+        // PCM payload starts at byte 44: plant a valid MPEG-1 Layer III frame header there.
+        wav[44] = 0xFF.toByte(); wav[45] = 0xFB.toByte(); wav[46] = 0x90.toByte(); wav[47] = 0x64
+        assertEquals(AudioFileFormat.Wav, AudioFileFormat.detect(wav))
+    }
+
+    @Test
     fun detectReturnsWavForRiffWaveBytes() {
         assertEquals(AudioFileFormat.Wav, AudioFileFormat.detect(tinyWav()))
     }
@@ -80,6 +88,7 @@ class AudioFormatDetectionTest {
         assertEquals(AudioFileFormat.Aiff, AudioFileFormat.fromExtension("aif"))
         assertEquals(AudioFileFormat.Au, AudioFileFormat.fromExtension("snd"))
         assertEquals(AudioFileFormat.Mp3, AudioFileFormat.fromExtension("mp3"))
-        assertNull(AudioFileFormat.fromExtension("flac"))
+        assertEquals(AudioFileFormat.Flac, AudioFileFormat.fromExtension("flac"))
+        assertNull(AudioFileFormat.fromExtension("ogg"))
     }
 }

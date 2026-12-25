@@ -83,6 +83,18 @@ try {
 >
 {style="tip"}
 
+### Playback errors {id="playback-errors"}
+
+`recording.play()`, `Kodio.play(recording)` and `Kodio.play(audioFlow)` throw an `AudioError` when playback ends in `State.Error`, for example when the output device fails or a streamed file turns out to be damaged. `Player.awaitComplete()` does not throw: it returns however playback ends, so check `player.stateFlow.value` for `AudioPlaybackSession.State.Error` after it.
+
+```kotlin
+try {
+    recording.play()
+} catch (e: AudioError) {
+    showError(e.message ?: "Playback failed")
+}
+```
+
 ## In Compose {id="compose"}
 
 `RecorderState` and `PlayerState` expose errors via the `error` property. `RecorderState` comes from the [compose-recording](Recorder-State.md#dependency) artifact:

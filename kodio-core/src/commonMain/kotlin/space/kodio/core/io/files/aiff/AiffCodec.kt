@@ -2,9 +2,11 @@ package space.kodio.core.io.files.aiff
 
 import kotlinx.io.Source
 import kotlinx.io.Sink
+import space.kodio.core.AudioFormat
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileCodec
 import space.kodio.core.io.files.AudioFileFormat
+import space.kodio.core.io.files.StreamingPcmDecoder
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 
 internal object AiffCodec : AudioFileCodec {
@@ -23,7 +25,9 @@ internal object AiffCodec : AudioFileCodec {
 
     override fun readMetadata(source: Source): AudioFileMetadata = readAiffMetadata(source)
 
-    override fun decode(source: Source): AudioSource = readAiff(source)
+    /** Streams the samples straight from the file; see [openAiffStream]. */
+    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder =
+        openAiffStream(source, chunkBytes, inputBytes)
 
     override fun encode(from: AudioSource, to: Sink) = writeAiff(from, to)
 }

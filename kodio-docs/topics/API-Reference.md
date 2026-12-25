@@ -106,6 +106,7 @@ sealed class AudioFileFormat(val extension: String) {
     data object Aiff
     data object Au
     data object Mp3  // decode only
+    data object Flac // decode only
     companion object {
         val entries: List<AudioFileFormat>
         fun detect(bytes: ByteArray): AudioFileFormat?
@@ -115,9 +116,12 @@ sealed class AudioFileFormat(val extension: String) {
 
 class AudioFileReader(path: Path, fileSystem: FileSystem = SystemFileSystem) {
     fun read(): AudioRecording
+    fun stream(): AudioFlow          // decodes while collected (all formats); cold, reopens the file
     fun readMetadata(): AudioFileMetadata
     companion object {
         fun read(bytes: ByteArray, fileName: String? = null): AudioRecording
+        fun stream(bytes: ByteArray, fileName: String? = null): AudioFlow  // cold
+        fun stream(source: Source, fileName: String? = null): AudioFlow    // single collection; closes source
         fun readMetadata(bytes: ByteArray, fileName: String? = null): AudioFileMetadata
     }
 }
@@ -141,6 +145,7 @@ sealed interface AudioEncodingInfo {
         val bitrate: Int?
         val vbr: Boolean
         data class Mp3(...) : Compressed
+        data class Flac(...) : Compressed
     }
 }
 

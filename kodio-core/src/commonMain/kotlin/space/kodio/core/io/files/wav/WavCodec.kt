@@ -2,9 +2,11 @@ package space.kodio.core.io.files.wav
 
 import kotlinx.io.Source
 import kotlinx.io.Sink
+import space.kodio.core.AudioFormat
 import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileCodec
 import space.kodio.core.io.files.AudioFileFormat
+import space.kodio.core.io.files.StreamingPcmDecoder
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 
 internal object WavCodec : AudioFileCodec {
@@ -25,7 +27,9 @@ internal object WavCodec : AudioFileCodec {
 
     override fun readMetadata(source: Source): AudioFileMetadata = readWavMetadata(source)
 
-    override fun decode(source: Source): AudioSource = readWav(source)
+    /** Streams the samples straight from the file; see [openWavStream]. */
+    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder =
+        openWavStream(source, chunkBytes, inputBytes)
 
     override fun encode(from: AudioSource, to: Sink) = writeWav(from, to)
 }

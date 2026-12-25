@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.Flow
  * stream chunks without draining the whole flow; seek should return
  * [SeekResult.Unsupported].
  */
-class AudioFlow(
+class AudioFlow @InternalKodioApi constructor(
     /** PCM layout shared by every chunk in the wrapped flow. */
     val format: AudioFormat,
     data: Flow<ByteArray>,
@@ -32,8 +32,21 @@ class AudioFlow(
      * Total PCM byte length when this flow is a known-finite recording.
      * `null` means unbounded, live, or unknown; never fully collect for seek.
      */
-    val knownByteCount: Long? = null,
+    val knownByteCount: Long?,
+    isOnDemand: Boolean,
 ) : Flow<ByteArray> by data {
+
+    constructor(format: AudioFormat, data: Flow<ByteArray>, knownByteCount: Long? = null) :
+        this(format, data, knownByteCount, isOnDemand = false)
+
+    /**
+     * `true` when the audio is produced as it is collected (a recording, or a file being
+     * decoded), so a player whose buffer is full may leave the producer waiting. A live source
+     * must not be slowed down: a player drops its oldest audio instead. Known-finite flows
+     * always are; a flow of unknown length only if it was created that way.
+     */
+    @InternalKodioApi
+    val isOnDemand: Boolean = isOnDemand || knownByteCount != null
 
     /** `true` when [knownByteCount] is set and buffer-backed seek is allowed. */
     val isKnownFinite: Boolean

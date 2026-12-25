@@ -4,7 +4,7 @@
 <primary-label ref="core"/>
 
 <tldr>
-<p><b>Save and load audio files</b> with <code>recording.saveAs()</code> and <code>AudioRecording.fromFile()</code> / <code>fromBytes()</code> / <code>fromSource()</code>. Read tags with <code>AudioFileReader.readMetadata()</code>.</p>
+<p><b>Save and load audio files</b> with <code>recording.saveAs()</code> and <code>AudioRecording.fromFile()</code> / <code>fromBytes()</code> / <code>fromSource()</code>. Play long files without decoding them first with <code>AudioFileReader.stream()</code>. Read tags with <code>AudioFileReader.readMetadata()</code>.</p>
 </tldr>
 
 Kodio supports reading and writing audio files in common container formats. The API works across all Kotlin Multiplatform targets, including platforms without filesystem access.
@@ -13,21 +13,28 @@ Kodio supports reading and writing audio files in common container formats. The 
 
 | Format | Read | Write | Extensions |
 |--------|------|-------|------------|
-| WAV    | PCM int (8/16/24/32-bit), IEEE float (32/64-bit) | PCM int, IEEE float | `.wav`, `.wave` |
-| AIFF / AIFF-C | PCM int (8/16/24/32-bit), IEEE float (`fl32`/`fl64`) | PCM int, IEEE float | `.aiff`, `.aif` |
+| WAV    | PCM int (8/16/24/32-bit), IEEE float (32/64-bit), also as `WAVE_FORMAT_EXTENSIBLE` | PCM int, IEEE float | `.wav`, `.wave` |
+| AIFF / AIFF-C | PCM int (8/16/24/32-bit; AIFF-C `NONE`, `twos`, `sowt`), IEEE float (`fl32`/`fl64`) | PCM int, IEEE float | `.aiff`, `.aif` |
 | AU     | PCM int (8/16/24/32-bit), IEEE float (32/64-bit) | PCM int, IEEE float | `.au`, `.snd` |
 | MP3    | MPEG-1 Layer III to PCM (decode only) | Not supported | `.mp3` |
+| FLAC   | Lossless, 4 to 32-bit, mono/stereo, to PCM (decode only) | Not supported | `.flac` |
 
-Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFileFormat.Au`, or `AudioFileFormat.Mp3`.
+Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFileFormat.Au`, `AudioFileFormat.Mp3`, or `AudioFileFormat.Flac`.
+
+FLAC decodes to signed little-endian PCM: 16-bit for sources up to 16 bits, 24-bit up to 24 bits, and 32-bit above that. Odd depths such as 12 or 20 bits are scaled up to the next container. FLAC files with more than two channels are rejected with `UnsupportedFormat`, and so are streams whose sample rate, channel count or bit depth changes between frames.
+
+WAV, AIFF and AU files with more than two channels are rejected with `UnsupportedFormat`. A WAV whose `data` size is 0xFFFFFFFF, or 0 in a header that was never completed (as when written to a pipe), and an AU whose data size is 0xFFFFFFFF, are read to the end of the file. A WAV, AIFF or AU file that ends before the length its header gives (a partial download) is read up to its last whole sample frame, and a warning is logged; a partial sample frame at the end of the data is dropped.
+
+Damaged FLAC frames are decoded as silence of the same length, so the rest of the audio keeps its timing, and a warning is logged. This includes a damaged last frame when the file's own sample count shows exactly one frame missing; a file that simply stops early, such as a partial download, is not padded past the last frame it contains. A file where more than half of the audio is damaged, or where no frame decodes at all, is rejected with `InvalidFile`; decoding stops early once the damaged part clearly outweighs the rest, so a broken file cannot inflate into a huge recording.
 
 ## Format detection {id="detection"}
 
 Loaders probe **magic bytes** first, then fall back to the file name extension. There is no silent default to WAV.
 
 1. Explicit `fileFormat` argument wins.
-2. Otherwise magic-byte sniff (`RIFF`/`WAVE`, `FORM`/`AIFF`/`AIFC`, `.snd`, `ID3` or a validated MPEG frame header).
+2. Otherwise magic-byte sniff: the fixed signatures `RIFF`/`WAVE`, `FORM`/`AIFF`/`AIFC`, `.snd`, `fLaC` and `ID3`, then a validated MPEG frame header. A fixed signature wins over the MPEG frame-header scan, which can also match bytes inside other formats.
 3. Otherwise known extension from `fileName` / path.
-4. Magic wins if it disagrees with the extension.
+4. Magic wins if it disagrees with the extension, with one exception: some taggers prepend an ID3v2 tag to FLAC files, so a file that starts with `ID3` but is named `.flac` is read as FLAC. Without a `.flac` name (for example `AudioFileFormat.detect(bytes)`), such a file is detected as MP3; pass `AudioFileFormat.Flac` to read it.
 5. If still unknown, loaders throw `AudioFileReadError.UnsupportedFormat`. Empty input throws `InvalidFile`.
 
 ```kotlin
@@ -53,7 +60,7 @@ recording.saveAs(Path("my-recording.aiff"), fileFormat = AudioFileFormat.Aiff)
 recording.saveAs(Path("my-recording.au"), fileFormat = AudioFileFormat.Au)
 ```
 
-MP3 encode is not supported and throws `AudioFileWriteError.UnsupportedFormat`.
+MP3 and FLAC encode are not supported and throw `AudioFileWriteError.UnsupportedFormat`.
 
 For more control over the output, use the `AudioFlow` extensions:
 
@@ -111,6 +118,35 @@ val recording = AudioRecording.fromSource(source, fileName = "upload.mp3")
 // or: AudioRecording.fromSource(source, AudioFileFormat.Wav)
 ```
 
+## Streaming for playback {id="streaming"}
+
+`fromFile()` and the other loaders decode the whole file into memory before you can play it: about 10 MB per minute of CD-quality audio, and some seconds of decoding for an album-length FLAC. To play a long file, stream it instead. `AudioFileReader.stream()` returns an `AudioFlow` that decodes the file chunk by chunk (about 100 ms each, at least 16 KiB) while the player consumes it:
+
+```kotlin
+// From a file (JVM, macOS, iOS)
+val audio = AudioFileReader(Path("album.flac")).stream()
+Kodio.play(audio)
+
+// From bytes, e.g. Compose resources: the PCM is never held whole
+val player = Kodio.player()
+player.loadAudioFlow(AudioFileReader.stream(Res.readBytes("files/song.flac"), fileName = "song.flac"))
+player.start()
+
+// From a Source (e.g. Android ContentResolver): can be collected once
+val source = contentResolver.openInputStream(uri)!!.asSource().buffered()
+val once = AudioFileReader.stream(source, fileName = "upload.flac")
+```
+
+- `stream()` reads only the header, so `audio.format` is known at once and a file that is not valid audio fails right there with an `AudioFileReadError`. Like `read()`, it blocks while doing so; call it off the main thread.
+- Decoding runs on a background dispatcher as the flow is collected. The path and byte-array flows are cold: each collection (for example play again after stop) decodes from the start, and the path flow reopens the file and closes it when the collection ends, fails or is cancelled. The `Source` flow owns its source, closes it the same way, and throws `IllegalStateException` if collected a second time. If you never collect it, close the source yourself.
+- `audio.knownByteCount` is the length of the PCM in bytes. It comes from the file's header and is `null` if the header does not say, for example for an MP3 without a Xing/LAME or VBRI header or a FLAC that was written to a pipe. For a WAV, AIFF or AU file read from a path or bytes it is also checked against the size of the input, so it is exact even if the file was cut.
+- The flow never emits more than `knownByteCount`. If the header is wrong and the file decodes to more, the flow fails with `InvalidFile` after that many bytes (up to one second extra, such as a stray frame, is dropped instead); `read()` decodes such a file in full. From a path or bytes, a header that is clearly wrong (MP3 files joined with `cat`, a FLAC total that is far too small) is noticed up front: `knownByteCount` is then `null` and the whole file streams. A damaged or cut file can decode to less.
+- Damaged frames are concealed exactly as in `read()`. Errors (a format change mid-stream, a file that is mostly damaged) are thrown from the flow after the audio before them; a player then plays that audio and ends in `State.Error`, and `Kodio.play(audio)` throws an `AudioError` (with the decode error as its cause) once that audio has played.
+- Every supported format streams: WAV, AIFF and AU pass their samples through chunk by chunk, FLAC and MP3 decode frame by frame.
+- A long file plays from start to end while only part of it is in memory: once the player's buffer is full, decoding waits for playback. This limits how far back you can seek; see [Seeking and long audio](Playback.md#seeking).
+
+`AudioFileReader(path).read()` also decodes the file while it is read, so it holds only the decoded PCM in memory, not the file as well.
+
 ## Metadata {id="metadata"}
 
 See [Audio File Metadata](Metadata.md) for `AudioFileReader.readMetadata()` and `AudioTags`.
@@ -123,7 +159,7 @@ See [Audio File Metadata](Metadata.md) for `AudioFileReader.readMetadata()` and 
 : The data is not a valid audio file (for example missing header or corrupt structure).
 
 `AudioFileReadError.UnsupportedFormat`
-: The format could not be detected, or the encoding is not supported (for example ADPCM, or MP3 encode).
+: The format could not be detected, or the encoding is not supported (for example ADPCM, or FLAC with more than two channels).
 
 `AudioFileReadError.IO`
 : A filesystem-level error occurred while reading.
@@ -143,7 +179,7 @@ try {
 ### Write errors {id="write-errors"}
 
 `AudioFileWriteError.UnsupportedFormat`
-: The audio format cannot be written to the target container (for example planar layout to WAV, or any MP3 encode).
+: The audio format cannot be written to the target container (for example planar layout to WAV, or any MP3 or FLAC encode).
 
 `AudioFileWriteError.IO`
 : A filesystem-level error occurred while writing.
@@ -152,8 +188,8 @@ try {
 
 | Platform | Recommended method | Notes |
 |----------|-------------------|-------|
-| Compose Multiplatform | `fromBytes(Res.readBytes(...), fileName = ...)` | Works everywhere |
-| JVM / Desktop | `fromFile(Path(...))` | Direct filesystem access |
+| Compose Multiplatform | `fromBytes(Res.readBytes(...), fileName = ...)` | Works everywhere; `AudioFileReader.stream(bytes)` to play long files |
+| JVM / Desktop | `fromFile(Path(...))` | Direct filesystem access; `AudioFileReader(path).stream()` to play long files |
 | Android | `fromSource(...)` or `fromBytes(...)` | Use ContentResolver for user-selected files |
 | iOS / macOS | `fromFile(Path(...))` or `fromBytes(...)` | Filesystem or bundled resources |
 | Web (JS / Wasm) | `fromBytes(...)` | No filesystem; use fetch or bundled assets |

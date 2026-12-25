@@ -9,6 +9,10 @@ import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileFormat
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileWriteError
+import space.kodio.core.io.files.ChunkedPcmWriter
+import space.kodio.core.io.files.PcmPassThroughStream
+import space.kodio.core.io.files.StreamingPcmDecoder
+import space.kodio.core.io.files.readAllToAudioSource
 import space.kodio.core.io.files.metadata.AudioEncodingInfo
 import space.kodio.core.io.files.metadata.AudioFileMetadata
 import space.kodio.core.io.files.metadata.AudioTags
@@ -84,16 +88,36 @@ internal fun writeAu(from: AudioSource, to: Sink) {
     to.write(payload)
 }
 
-internal fun readAu(from: Source): AudioSource {
+internal fun readAu(from: Source): AudioSource =
+    openAuStream(from, { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }).readAllToAudioSource()
+
+/**
+ * Reads the AU header from [from] and returns a decoder that passes the samples through in
+ * chunks of about [chunkBytes], converted to little-endian; see
+ * [space.kodio.core.io.files.AudioFileCodec.openStream]. A data size of 0xFFFFFFFF ("unknown")
+ * reads to the end of the input.
+ */
+internal fun openAuStream(
+    from: Source,
+    chunkBytes: (AudioFormat) -> Int,
+    inputBytes: Long? = null,
+): StreamingPcmDecoder {
     val header = readAuHeader(from)
-    val rawBytes = readAuPayload(from, header)
-    val pcmBytes = rawBytes.swapEndianness(header.bytesPerSample)
     val format = AudioFormat(
         sampleRate = header.sampleRate,
         channels = Channels.fromInt(header.channelCount),
         encoding = header.encoding,
     )
-    return AudioSource.of(format, *pcmBytes)
+    return PcmPassThroughStream(
+        source = from,
+        format = format,
+        dataBytes = header.dataSize.takeIf { it != AU_DATA_SIZE_UNKNOWN },
+        chunkBytes = chunkBytes(format),
+        bigEndianSampleBytes = header.bytesPerSample,
+        label = "AU",
+        dataOffset = header.dataOffset,
+        inputBytes = inputBytes,
+    )
 }
 
 internal fun readAuMetadata(from: Source): AudioFileMetadata {
@@ -205,18 +229,6 @@ private fun auEncodingFromCode(encodingCode: Int): SampleEncoding = when (encodi
     6 -> PcmFloat(precision = FloatPrecision.F32, layout = SampleLayout.Interleaved)
     7 -> PcmFloat(precision = FloatPrecision.F64, layout = SampleLayout.Interleaved)
     else -> throw AudioFileReadError.UnsupportedFormat("Unsupported AU encoding code: $encodingCode")
-}
-
-private fun readAuPayload(from: Source, header: AuHeader): ByteArray = try {
-    if (header.dataSize == AU_DATA_SIZE_UNKNOWN) {
-        from.readByteArray()
-    } else {
-        val buf = Buffer()
-        from.readTo(buf, header.dataSize)
-        buf.readByteArray()
-    }
-} catch (e: Exception) {
-    throw AudioFileReadError.IO(e)
 }
 
 private fun skipAuPayload(from: Source, header: AuHeader) {

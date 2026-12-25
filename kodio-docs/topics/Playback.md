@@ -17,6 +17,8 @@ To play audio, call `play()` on a recording. This suspends until playback comple
 recording.play()
 ```
 
+If playback fails, for example because the output device goes away, `play()` throws an `AudioError`. `Kodio.play(recording)` and `Kodio.play(audioFlow)` do the same.
+
 ## Playback with controls {id="with-controls"}
 
 When you need to pause, resume, or monitor playback, use `Kodio.play()` with a lambda:
@@ -38,7 +40,7 @@ Kodio.play(recording) { player ->
 }
 ```
 
-The lambda receives a `Player` instance that gives you full control over playback.
+The lambda receives a `Player` instance that gives you full control over playback. `awaitComplete()` returns when playback ends, also when it ends in an error; check `player.stateFlow.value` for `AudioPlaybackSession.State.Error` if you need to know.
 
 ## Using Player directly {id="player"}
 
@@ -56,6 +58,56 @@ player.use { p ->
     p.awaitComplete()
 }
 ```
+
+## Playing long files {id="long-files"}
+
+To play a file without decoding all of it first, stream it: `AudioFileReader.stream()` returns an `AudioFlow` that `Kodio.play()` and `Player.loadAudioFlow()` accept.
+
+```kotlin
+Kodio.play(AudioFileReader(Path("album.flac")).stream())
+```
+
+A file that turns out to be damaged while it plays is played up to the damage, then `Kodio.play()` throws an `AudioError`. See [Streaming for playback](File-IO.md#streaming) for the details, and [Seeking and long audio](#seeking) for how much of the file the player keeps.
+
+To be able to play the file again, stream a path (`AudioFileReader(path).stream()`) or bytes (`AudioFileReader.stream(bytes)`). A flow from `AudioFileReader.stream(source)` reads a one-shot `Source`, so a long one cannot start over.
+
+## Seeking and long audio {id="seeking"}
+
+`player.seekTo(position)` moves playback and returns `SeekResult.Applied` or
+`SeekResult.Unsupported`. On `Unsupported` the position does not change.
+`player.bufferedRange` shows the part of the audio you can seek into right now.
+
+```kotlin
+when (player.seekTo(30.seconds)) {
+    SeekResult.Applied -> Unit
+    SeekResult.Unsupported -> println("30 s is outside ${player.bufferedRange.value}")
+}
+```
+
+How much audio the player keeps depends on its size after conversion to the
+playback format. That is uncompressed PCM, so it is much larger than an MP3 or
+FLAC file:
+
+- Up to 64 MB (about 3 minutes of 48 kHz stereo float): the player keeps all
+  of it. You can seek anywhere, also ahead of what was decoded so far.
+- Longer recordings and files, and streamed files of unknown length: the player
+  keeps a sliding window of 60 seconds (at most 64 MB) around the play
+  position: up to 30 seconds already played and up to 30 seconds ahead.
+  Decoding pauses when the window is full and continues as playback frees
+  space, so the whole file still plays from the start. You can seek inside the
+  window (for example, back 10 seconds) and, if the length is known, ahead of
+  it. Seeking back past the start of the window returns `Unsupported` and
+  playback continues where it was.
+- Live audio (any other `AudioFlow` without a `knownByteCount`): the player keeps
+  the most recent 60 seconds and drops older audio. Seeking ahead of the live
+  edge returns `Unsupported`.
+
+To start long audio over, call `start()` once playback has finished, or load it
+again. Its beginning has left the window by then, so the player collects the
+`AudioFlow` again from the start. A flow that can be collected only once cannot
+do that: playback ends at once, in `State.Error` if the flow throws (as one from
+`AudioFileReader.stream(source)` does), else in `State.Finished` with no audio.
+Shorter audio replays from the buffer.
 
 ## Output device selection {id="device"}
 
@@ -122,7 +174,7 @@ Play if stopped/paused, pause if playing. Useful for single-button UIs.
 Release all resources. Called automatically when using <code>use {}</code>.
 </def>
 <def title="awaitComplete()">
-Suspend until playback finishes.
+Suspend until playback finishes or fails. Does not throw: check <code>stateFlow</code> for <code>State.Error</code>.
 </def>
 </deflist>
 

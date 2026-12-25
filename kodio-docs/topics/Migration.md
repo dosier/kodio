@@ -62,12 +62,32 @@ extensions bring `recording` with them. `compose`, `compose-material3` and
 
 ### If your app only plays audio {id="0-4-0-playback"}
 
-No source changes. Depend on `core`, and on `compose` or `compose-material3`
-if you use `PlayerState`, `AudioWaveform`, `PlayAudioButton` or `ErrorDialog`.
-None of these link a microphone API on iOS.
+No source changes are required. Depend on `core`, and on `compose` or
+`compose-material3` if you use `PlayerState`, `AudioWaveform`, `PlayAudioButton`
+or `ErrorDialog`. None of these link a microphone API on iOS.
 
+Playback behaves differently in these cases:
+
+- `recording.play()`, `Kodio.play(recording)` and `Kodio.play(audioFlow)` now
+  throw an `AudioError` when playback ends in `State.Error`, for example when the
+  output device fails; they used to return normally. Catch `AudioError` around
+  them if you relied on that. `Player.awaitComplete()` and the lambda form of
+  `Kodio.play(recording) { ... }` still return however playback ends.
 - Web: `Kodio.listOutputDevices()` no longer asks for the microphone permission
   and returns an empty list until the page holds it.
+- Long audio with a known length (over 64 MB of PCM after conversion, about 3
+  minutes of 48 kHz stereo) now plays in full instead of only its last
+  minute. Decoding is paced by playback, seeking back is limited to about 30
+  seconds behind the play position (a seek further back returns
+  `SeekResult.Unsupported`), and playing again after `Finished` collects the
+  `AudioFlow` again, so a flow that can be collected only once cannot replay.
+  Shorter audio is unchanged. See [Seeking and long audio](Playback.md#seeking).
+
+### New file formats {id="0-4-0-file-formats"}
+
+- FLAC decoding adds `AudioFileFormat.Flac` and `AudioEncodingInfo.Compressed.Flac`.
+  Exhaustive `when` expressions over `AudioFileFormat` or
+  `AudioEncodingInfo.Compressed` need a branch for them, or an `else`.
 
 ## 0.2.x to 0.3.0 {id="0-2-x-to-0-3-0"}
 

@@ -452,6 +452,21 @@ class AudioFlowFormatConversionTest {
         assertContentEquals(expectedData, result)
     }
 
+    /** Regression: 32-bit input came out with inverted polarity. */
+    @Test
+    fun `Convert signed Int to Float32 at every bit depth`() = runTest {
+        val inputs = mapOf(
+            fmtInt8(44100, Channels.Mono) to create8BitData(listOf(64, -64, Byte.MIN_VALUE)),
+            fmtInt16(44100, Channels.Mono) to create16BitData(listOf(1 shl 14, -1 shl 14, -1 shl 15).map { it.toShort() }),
+            fmtInt24(44100, Channels.Mono) to create24BitData(listOf(1 shl 22, -1 shl 22, -1 shl 23)),
+            fmtInt32(44100, Channels.Mono) to create32BitData(listOf(1 shl 30, -1 shl 30, Int.MIN_VALUE)),
+        )
+        for ((inFormat, inData) in inputs) {
+            val result = AudioFlow(inFormat, flowOf(inData)).convertAudio(fmtFloat32(44100, Channels.Mono)).toList().first()
+            assertContentEquals(createFloat32Data(listOf(0.5f, -0.5f, -1f)), result, "$inFormat")
+        }
+    }
+
     @Test
     fun `24bit round-trip preserves values`() = runTest {
         val fmt24 = fmtInt24(44100, Channels.Mono)

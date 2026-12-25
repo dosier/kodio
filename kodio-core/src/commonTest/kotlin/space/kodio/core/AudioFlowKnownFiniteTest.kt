@@ -30,6 +30,7 @@ class AudioFlowKnownFiniteTest {
         val recording = AudioRecording.fromPcmBytes(format, pcm)
         val flow = recording.asAudioFlow()
         assertTrue(flow.isKnownFinite)
+        assertTrue(flow.isOnDemand)
         assertEquals(recording.sizeInBytes, flow.knownByteCount)
     }
 
@@ -45,6 +46,7 @@ class AudioFlowKnownFiniteTest {
         val hot = MutableSharedFlow<ByteArray>(extraBufferCapacity = 8)
         val flow = AudioFlow(format, hot.asSharedFlow())
         assertFalse(flow.isKnownFinite)
+        assertFalse(flow.isOnDemand)
         assertNull(flow.knownByteCount)
     }
 
@@ -105,6 +107,22 @@ class AudioFlowKnownFiniteTest {
         val source = AudioFlow(format, flowOf(ByteArray(32)))
         assertFalse(source.isKnownFinite)
         assertFalse(source.convertAudio(target).isKnownFinite)
+    }
+
+    @Test
+    fun convertAudio_keepsOnDemand() {
+        val source = fmtInt(16_000, Channels.Mono, IntBitDepth.Sixteen)
+        val oneTargetPerConversionPath = listOf(
+            fmtFloat(16_000, Channels.Mono, FloatPrecision.F32),
+            fmtInt(16_000, Channels.Stereo, IntBitDepth.Sixteen),
+            fmtInt(8_000, Channels.Mono, IntBitDepth.Sixteen),
+        )
+        for (target in oneTargetPerConversionPath) {
+            for (onDemand in listOf(true, false)) {
+                val flow = AudioFlow(source, flowOf(ByteArray(32)), knownByteCount = null, isOnDemand = onDemand)
+                assertEquals(onDemand, flow.convertAudio(target).isOnDemand, "$target")
+            }
+        }
     }
 }
 

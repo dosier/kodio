@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalNativeApi::class, ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalNativeApi::class, ExperimentalForeignApi::class, InternalKodioApi::class)
 @file:Suppress("FunctionName", "unused")
 
 import kotlinx.cinterop.*
@@ -13,6 +13,7 @@ import space.kodio.core.AudioFlow
 import space.kodio.core.AudioFormat
 import space.kodio.core.AudioPlaybackSession
 import space.kodio.core.AudioRecordingSession
+import space.kodio.core.InternalKodioApi
 import space.kodio.core.SeekResult
 import space.kodio.core.SystemAudioRecordingSystem
 import space.kodio.core.SystemAudioSystem
@@ -209,6 +210,16 @@ private class PlaybackNativeHandle(
 private fun COpaquePointer.playbackHandle(): PlaybackNativeHandle =
     asStableRef<PlaybackNativeHandle>().get()
 
+/**
+ * Abandons the open ingest stream. Unlike `close()`, `cancel()` also fails a
+ * [macos_playback_session_append] already blocked in `send` (the session's ingest
+ * waits for playback on long content), so the JVM ingest thread returns.
+ */
+private fun PlaybackNativeHandle.cancelIngest() {
+    ingestChannel?.cancel()
+    ingestChannel = null
+}
+
 @CName("macos_create_playback_session_with_device")
 fun macos_create_playback_session_with_device(
     deviceDataSize: Int,
@@ -233,8 +244,9 @@ private fun createPlaybackSession(device: AudioDevice.Output?): COpaquePointer {
 
 /**
  * Begin a streaming load: [macos_playback_session_append] feeds PCM chunks;
- * [macos_playback_session_end_stream] closes ingest. [knownByteCount] may be -1
- * for unbounded/live content.
+ * [macos_playback_session_end_stream] closes ingest. [knownByteCount] is -1 when the
+ * length is unknown; [isOnDemand] (0 or 1) then says whether appends may block until
+ * playback frees space ([AudioFlow.isOnDemand]) or old audio is dropped (live).
  */
 @CName("macos_playback_session_begin_stream")
 fun macos_playback_session_begin_stream(
@@ -242,9 +254,10 @@ fun macos_playback_session_begin_stream(
     formatDataSize: Int,
     formatDataPtr: CArrayPointer<ByteVar>,
     knownByteCount: Long,
+    isOnDemand: Int,
 ) {
     val handle = sessionPtr.playbackHandle()
-    handle.ingestChannel?.close()
+    handle.cancelIngest()
     val format = formatDataPtr.readBytes(formatDataSize).decodeAsAudioFormat()
     val channel = Channel<ByteArray>(capacity = 64)
     handle.ingestChannel = channel
@@ -253,6 +266,7 @@ fun macos_playback_session_begin_stream(
         format = format,
         data = channel.receiveAsFlow(),
         knownByteCount = known,
+        isOnDemand = isOnDemand != 0,
     )
     runBlocking { handle.session.load(audioFlow) }
 }
@@ -278,6 +292,8 @@ fun macos_playback_session_append(
         1
     } catch (_: kotlinx.coroutines.channels.ClosedSendChannelException) {
         0
+    } catch (_: kotlin.coroutines.cancellation.CancellationException) {
+        0 // stream abandoned (cancelIngest)
     }
 }
 
@@ -302,8 +318,7 @@ fun macos_playback_session_load(
     audioDataPtr: CArrayPointer<ByteVar>
 ) {
     val handle = sessionPtr.playbackHandle()
-    handle.ingestChannel?.close()
-    handle.ingestChannel = null
+    handle.cancelIngest()
     val format = formatDataPtr.readBytes(formatDataSize).decodeAsAudioFormat()
     val audioData = audioDataPtr.readBytes(audioDataSize)
     val audioFlow = AudioFlow(
@@ -397,8 +412,7 @@ fun macos_playback_session_resume(ptr: COpaquePointer) {
 @CName("macos_playback_session_stop")
 fun macos_playback_session_stop(ptr: COpaquePointer) {
     val handle = ptr.playbackHandle()
-    handle.ingestChannel?.close()
-    handle.ingestChannel = null
+    handle.cancelIngest()
     handle.session.stop()
 }
 
@@ -437,7 +451,7 @@ fun macos_playback_session_buffered_range_ns(
 @CName("macos_playback_session_release")
 fun macos_playback_session_release(ptr: COpaquePointer) {
     val handle = ptr.playbackHandle()
-    handle.ingestChannel?.close()
+    handle.cancelIngest()
     ptr.asStableRef<PlaybackNativeHandle>().dispose()
 }
 
