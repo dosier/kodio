@@ -289,7 +289,7 @@ private fun fastPcmIntToFloat32(
     if (!srcEnc.signed) return null
 
     val srcBytesPerSample = srcEnc.bitDepth.bits / 8
-    val divisor = (1 shl (srcEnc.bitDepth.bits - 1)).toFloat()
+    val divisor = (1L shl (srcEnc.bitDepth.bits - 1)).toFloat()
     val isLE = srcEnc.endianness == Endianness.Little
 
     return { chunk: ByteArray ->
