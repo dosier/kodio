@@ -3,6 +3,7 @@ package space.kodio.core.io.files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
@@ -25,11 +26,11 @@ class Mp3StreamLengthTest {
     @Test
     fun staleHeaderOfAJoinedFileIsIgnored() {
         // The stream is far longer than the header's byte count says, so the header is not used
-        // and the file is decoded whole, like an MP3 without one.
+        // and all parts stream, like an MP3 without one.
         val bytes = joined(10)
         val expected = AudioFileReader.read(bytes, "joined.mp3")
         val flow = AudioFileReader.stream(bytes, "joined.mp3")
-        assertEquals(expected.sizeInBytes, flow.knownByteCount)
+        assertNull(flow.knownByteCount)
         val (pcm, failure) = collect(flow)
         assertEquals(null, failure)
         assertContentEquals(expected.toByteArray(), pcm)

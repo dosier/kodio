@@ -160,16 +160,19 @@ internal class Mp3StreamDecoder private constructor(
         }
     }
 
-    /** Moves the unread bytes to the front of [buf] and reads until it is full or the source ends. */
+    /**
+     * Reads until [buf] holds [FILL_THRESHOLD] unread bytes or the source ends. No more than that:
+     * a slow source, such as internet radio, must not delay the audio that already arrived.
+     */
     private fun fill() {
         val src = source ?: return
-        if (pos > 0) {
+        if (buf.size - pos < FILL_THRESHOLD) {
             buf.copyInto(buf, 0, pos, limit)
             bufStart += pos
             limit -= pos
             pos = 0
         }
-        while (limit < buf.size) {
+        while (limit - pos < FILL_THRESHOLD) {
             val n = src.readAtMostTo(buf, limit, buf.size)
             if (n < 0) {
                 eof = true
@@ -221,10 +224,10 @@ internal class Mp3StreamDecoder private constructor(
          */
         internal const val MAX_FRAME_REACH = 32 shl 10
 
-        /** Unread bytes below which the window is refilled. */
+        /** Unread bytes the decoder needs unless the source has ended. */
         private const val FILL_THRESHOLD = 2 * MAX_FRAME_REACH + ID3V1_TAG_SIZE
 
-        /** Default input window; at least twice [FILL_THRESHOLD], so every refill reads a good share. */
+        /** Default input window; at least twice [FILL_THRESHOLD], so the unread bytes rarely move. */
         const val DEFAULT_WINDOW_BYTES = 256 shl 10
 
         /** Decodes [bytes] in place, without copying them. */

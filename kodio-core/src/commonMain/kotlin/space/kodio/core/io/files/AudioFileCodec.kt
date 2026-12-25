@@ -30,12 +30,11 @@ internal interface AudioFileCodec {
 
     /**
      * Decodes a whole in-memory file to PCM. The default reads [bytes] through [openStream];
-     * codecs that decode only whole, or from a [ByteArray] anyway, override it.
+     * codecs that can decode from a [ByteArray] in place override it.
      */
     fun decodeBytes(bytes: ByteArray): DecodedPcm =
-        checkNotNull(openStream(bytes.asUncopiedSource(), { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }, bytes.size.toLong())) {
-            "$format does not stream: override decodeBytes"
-        }.readAllToDecodedPcm()
+        openStream(bytes.asUncopiedSource(), { ChunkedPcmWriter.WHOLE_FILE_CHUNK_BYTES }, bytes.size.toLong())
+            .readAllToDecodedPcm()
 
     /**
      * Reads the metadata of a whole in-memory file. The default goes through [readMetadata];
@@ -46,15 +45,13 @@ internal interface AudioFileCodec {
 
     /**
      * Reads the header from [source] (positioned at the start of the file) and returns a decoder
-     * that reads the rest chunk by chunk, or null if this codec decodes this file only whole
-     * (callers then fall back to [decodeBytes]); null leaves [source] unread. [chunkBytes] picks
-     * the target chunk size for the decoded format. [inputBytes] is the size of the whole input
-     * when known, to recognise a length header that cannot be right; null skips that check.
-     * The decoder reads [source] but never closes it.
+     * that reads the rest chunk by chunk. [chunkBytes] picks the target chunk size for the decoded
+     * format. [inputBytes] is the size of the whole input when known, to recognise a length header
+     * that cannot be right; null skips that check. The decoder reads [source] but never closes it.
      *
      * @throws AudioFileReadError if the header is invalid or unsupported.
      */
-    fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long? = null): StreamingPcmDecoder? = null
+    fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long? = null): StreamingPcmDecoder
 }
 
 /** Decoded PCM in [format], split into [chunks] that the receiver takes ownership of. */

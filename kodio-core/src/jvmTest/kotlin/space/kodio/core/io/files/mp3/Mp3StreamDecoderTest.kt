@@ -9,11 +9,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.Buffer
+import kotlinx.io.RawSource
+import kotlinx.io.buffered
 import space.kodio.core.io.collectToByteArray
 import space.kodio.core.io.files.AudioFileReadError
 import space.kodio.core.io.files.AudioFileReader
+import space.kodio.core.io.files.TrackingSource
 import space.kodio.core.io.files.concat
 import space.kodio.core.io.files.testResource
 
@@ -110,16 +115,32 @@ class Mp3StreamDecoderTest {
             assertStreamsLikeWholeFile("zeros $gap", head + ByteArray(gap) + sine)
             assertStreamsLikeWholeFile("noise $gap", head + random.nextBytes(gap) + sine)
         }
-        // Resume the audio at many alignments against the window edge, where a scan limited to the
-        // window would see too few of the frames that follow. The listed gaps put it right there
-        // for the minimum window (found with a sweep in steps of 61 bytes).
-        for (gap in (0 until 140_000 step 1231) + listOf(128_100, 128_283, 128_466)) {
+        // Resume the audio at many alignments.
+        for (gap in 0 until 140_000 step 1231) {
             val bytes = head + random.nextBytes(gap) + sine
             val whole = decodeMp3ToPcm(bytes)
             assertContentEquals(concat(whole.chunks), stream(bytes, window = 1, chunkBytes = 1 shl 20).second, "gap $gap")
         }
         // Noise up to the end: the final scan finds nothing.
         assertStreamsLikeWholeFile("noise tail", head + random.nextBytes(250_000))
+    }
+
+    /**
+     * Resumes the audio at the end of the bytes the decoder holds, where a resync scan sees too few
+     * of the frames that follow and must read on before it gives up on the first one. A source that
+     * hands out single bytes puts that end at exactly 2 * MAX_FRAME_REACH.
+     */
+    @Test
+    fun resyncAtTheEndOfTheWindowStreamsLikeWholeFile() {
+        val sine = sine()
+        val random = Random(42)
+        val end = 2 * Mp3StreamDecoder.MAX_FRAME_REACH
+        for (gap in end - 1200 until end step 100) {
+            val bytes = sine + random.nextBytes(gap) + sine
+            val decoder = streamMp3(TrackingSource(bytes, maxRead = 1).buffered(), { 1 shl 20 }, expectedByteCount = null)
+            val streamed = concat(generateSequence { decoder.nextChunk() }.toList())
+            assertContentEquals(concat(decodeMp3ToPcm(bytes).chunks), streamed, "gap $gap")
+        }
     }
 
     @Test
@@ -171,38 +192,58 @@ class Mp3StreamDecoderTest {
     }
 
     @Test
-    fun onlyFilesWithAFrameCountStream() {
-        // LAME Info header: streams, and announces the decoded length.
+    fun lengthIsKnownWithAFrameCount() {
+        fun openedLength(bytes: ByteArray) = openMp3Stream(Buffer().apply { write(bytes) }, { 4096 }).expectedByteCount
+
+        // LAME Info header: announces the decoded length.
         for (name in listOf("lame-stereo-vbr.mp3", "l3-nonstandard-sin1k0db_lame_vbrtag.bit")) {
             val bytes = resource(name)
-            val decoder = openMp3Stream(Buffer().apply { write(bytes) }, { 4096 })
-            assertNotNull(decoder, name)
-            val pcm = ArrayList<ByteArray>()
-            while (true) pcm += decoder.nextChunk() ?: break
-            assertContentEquals(concat(decodeMp3ToPcm(bytes).chunks), concat(pcm), name)
-            assertEquals(pcm.sumOf { it.size.toLong() }, decoder.expectedByteCount, name)
+            assertEquals(decodeMp3ToPcm(bytes).chunks.sumOf { it.size.toLong() }, openedLength(bytes), name)
         }
         // Also behind an ID3v2 tag larger than the probe.
         val tagged = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 2, 0, 0) +
             ByteArray(32768) + resource("lame-stereo-vbr.mp3")
-        assertNotNull(openMp3Stream(Buffer().apply { write(tagged) }, { 4096 })?.expectedByteCount)
-
-        // No Xing/VBRI header: decoded whole, and the source is left unread.
-        val plain = sine()
-        val source = Buffer().apply { write(plain) }
-        assertNull(openMp3Stream(source, { 4096 }))
-        assertEquals(plain.size.toLong(), source.size)
+        assertNotNull(openedLength(tagged))
+        // No Xing/VBRI header.
+        assertNull(openedLength(sine()))
     }
 
     @Test
-    fun readerStreamsAnnounceTheLength() = runTest {
+    fun readerStreamsFilesWithAndWithoutALength() = runTest {
         for (name in listOf("lame-stereo-vbr.mp3", "l3-sin1k0db.bit")) {
             val bytes = resource(name)
-            val flow = AudioFileReader.stream(bytes, fileName = "x.mp3")
-            val pcm = flow.collectToByteArray()
-            assertContentEquals(concat(decodeMp3ToPcm(bytes).chunks), pcm, name)
-            assertEquals(pcm.size.toLong(), flow.knownByteCount, name)
+            val expected = concat(decodeMp3ToPcm(bytes).chunks)
+            val flows = mapOf(
+                "bytes" to AudioFileReader.stream(bytes, fileName = "x.mp3"),
+                "source" to AudioFileReader.stream(Buffer().apply { write(bytes) }, fileName = "x.mp3"),
+            )
+            for ((input, flow) in flows) {
+                val known = if (name.startsWith("lame")) expected.size.toLong() else null
+                assertEquals(known, flow.knownByteCount, "$name from $input")
+                assertContentEquals(expected, flow.collectToByteArray(), "$name from $input")
+            }
         }
+    }
+
+    /**
+     * Regression: an MP3 without a length header was read to its end before the first chunk, so
+     * an endless one (internet radio) never started and filled the memory.
+     */
+    @Test
+    fun endlessSourceWithoutALengthStartsStreaming() = runTest {
+        val frames = sine()
+        val endless = object : RawSource {
+            var served = 0L
+            override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
+                check(served < 50L * frames.size) { "stream() must not read a source to its end first" }
+                sink.write(frames)
+                served += frames.size
+                return frames.size.toLong()
+            }
+            override fun close() = Unit
+        }
+        val chunks = AudioFileReader.stream(endless.buffered(), fileName = "radio.mp3").take(3).toList()
+        assertEquals(3, chunks.size)
     }
 
     /** Local MP3 files (not committed): set KODIO_MP3_TEST_FILES to a directory of them. */

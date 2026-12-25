@@ -56,19 +56,11 @@ internal fun decodeMp3ToPcm(bytes: ByteArray): DecodedPcm = mp3Errors {
 }
 
 /**
- * Opens [source] for streaming if its first frame carries a Xing/LAME or VBRI header with a frame
- * count, else returns null and leaves [source] unread; see
- * [space.kodio.core.io.files.AudioFileCodec.openStream].
- *
- * Without that count the decoded length is unknown until the end, and a player keeps at most
- * `PlaybackBufferConfig.maxDuration` (60 s) of a stream of unknown length, so such files are
- * decoded whole, which gives the length. So are files whose header is stale (see
- * [announcedPcmBytes]); [inputBytes] is the size of the whole file, if known.
+ * Opens [source] for streaming; see [space.kodio.core.io.files.AudioFileCodec.openStream]. The
+ * length is known if the first frame carries a Xing/LAME or VBRI header (see [announcedPcmBytes]).
  */
-internal fun openMp3Stream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long? = null): StreamingPcmDecoder? {
-    val expected = announcedPcmBytes(source.peek(), inputBytes) ?: return null
-    return streamMp3(source, chunkBytes, expected)
-}
+internal fun openMp3Stream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long? = null): StreamingPcmDecoder =
+    streamMp3(source, chunkBytes, expectedByteCount = announcedPcmBytes(source.peek(), inputBytes))
 
 /**
  * Reads [source] up to the first decoded frame and returns a decoder for the rest.
@@ -94,7 +86,7 @@ private const val XING_PROBE_BYTES = 16 shl 10
  *
  * Also null when the header's byte count is below two thirds of the [inputBytes] after any ID3v2
  * tag: files joined with `cat` keep the first file's header, which then announces only the first
- * part. Trailing tags rarely come close; if they do, the file is only decoded whole.
+ * part. Trailing tags rarely come close; if they do, the stream only has no known length.
  */
 private fun announcedPcmBytes(peek: Source, inputBytes: Long?): Long? {
     var tagBytes = 0L

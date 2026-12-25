@@ -40,8 +40,7 @@ internal object Mp3Codec : AudioFileCodec {
 
     override fun decodeBytes(bytes: ByteArray): DecodedPcm = decodeMp3ToPcm(bytes)
 
-    /** Streams files whose Xing/VBRI header gives the length; see [openMp3Stream]. */
-    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder? =
+    override fun openStream(source: Source, chunkBytes: (AudioFormat) -> Int, inputBytes: Long?): StreamingPcmDecoder =
         openMp3Stream(source, chunkBytes, inputBytes)
 
     override fun encode(from: AudioSource, to: Sink) {

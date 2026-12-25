@@ -69,7 +69,7 @@ Kodio.play(AudioFileReader(Path("album.flac")).stream())
 
 A file that turns out to be damaged while it plays is played up to the damage, then `Kodio.play()` throws an `AudioError`. See [Streaming for playback](File-IO.md#streaming) for the details, and [Seeking and long audio](#seeking) for how much of the file the player keeps.
 
-A player may collect the flow again, for example to play a long file again from the start. A flow from `AudioFileReader.stream(source)` reads a one-shot `Source` and can be collected only once, so playing it again fails with `State.Error` (an MP3 without a Xing/LAME or VBRI header is the exception: `stream(source)` decodes it whole, and it can be replayed). For audio you may replay, stream a path (`AudioFileReader(path).stream()`) or bytes (`AudioFileReader.stream(bytes)`).
+To be able to play the file again, stream a path (`AudioFileReader(path).stream()`) or bytes (`AudioFileReader.stream(bytes)`). A flow from `AudioFileReader.stream(source)` reads a one-shot `Source`, so a long one cannot start over.
 
 ## Seeking and long audio {id="seeking"}
 

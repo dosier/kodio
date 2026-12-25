@@ -42,8 +42,8 @@ class AudioFileReader(
     /**
      * Reads the audio file and returns an [AudioRecording].
      *
-     * Every format but MP3 without a Xing/LAME or VBRI header is decoded straight from the file,
-     * so only the decoded PCM is held in memory, not the file as well.
+     * The file is decoded while it is read, so only the decoded PCM is held in memory, not the
+     * file as well.
      *
      * @throws AudioFileReadError.InvalidFile if the file is not a valid audio file.
      * @throws AudioFileReadError.UnsupportedFormat if the audio encoding is not supported.
@@ -73,8 +73,9 @@ class AudioFileReader(
      * files get longer ones; the collector owns them.
      *
      * [AudioFlow.knownByteCount] is the PCM length the header announces, or null if it does
-     * not say. For WAV, AIFF and AU it is exactly the whole sample frames the file holds, also
-     * when the header gives no length or one past the end of the file. The flow never emits more:
+     * not say (an MP3 without a Xing/LAME or VBRI header, a FLAC written to a pipe). For WAV,
+     * AIFF and AU it is exactly the whole sample frames the file holds, also when the header
+     * gives no length or one past the end of the file. The flow never emits more:
      * a file that decodes to more fails (after the announced part), unless the excess is at most
      * one second (a stray frame), which is dropped. A damaged or cut file can decode to less.
      *
@@ -83,10 +84,7 @@ class AudioFileReader(
      * `AudioPlaybackSession.State.Error`.
      *
      * Every supported format streams this way: WAV, AIFF and AU pass their samples through chunk
-     * by chunk, FLAC decodes frame by frame, and so does MP3 with a Xing/LAME or VBRI header (most
-     * encoders write one; its frame count gives the length). Only MP3 without such a header is
-     * decoded whole by this call, and the flow then emits the decoded recording
-     * ([AudioRecording.asAudioFlow]).
+     * by chunk, FLAC and MP3 decode frame by frame.
      *
      * A long file plays from start to end: once the player's buffer is full, decoding waits for
      * playback. That buffer limits how far back [space.kodio.core.AudioPlaybackSession.seekTo] can go.
@@ -142,10 +140,9 @@ class AudioFileReader(
         /**
          * Streams an audio file from [source] (for example an Android `ContentResolver` stream):
          * like [AudioFileReader.stream], but the flow can be collected only once, because a
-         * [Source] cannot be rewound; a second collection throws [IllegalStateException]. (An MP3
-         * without a Xing/LAME or VBRI header is decoded whole by this call, so its flow can be
-         * collected again.) For a player that may restart (stop, then play again), prefer
-         * [AudioFileReader.stream] or [stream] with bytes.
+         * [Source] cannot be rewound; a second collection throws [IllegalStateException]. For a
+         * player that may restart (stop, then play again), prefer [AudioFileReader.stream] or
+         * [stream] with bytes.
          *
          * A [Source] has no known size, so the checks that need one do not run:
          * [AudioFlow.knownByteCount] is the length the header announces (null if it gives none),
@@ -155,8 +152,8 @@ class AudioFileReader(
          * with [AudioFileReadError.InvalidFile] (an excess of at most one second is dropped).
          *
          * This call reads the header from [source] and takes ownership of it: [source] is closed
-         * when the collection completes, fails or is cancelled, or at once if this call fails or
-         * the format does not stream. If the flow is never collected, close [source] yourself.
+         * when the collection completes, fails or is cancelled, or at once if this call fails.
+         * If the flow is never collected, close [source] yourself.
          *
          * Format is auto-detected from magic bytes; [fileName] provides an extension fallback.
          *
@@ -200,10 +197,6 @@ class AudioFileReader(
             explicit: AudioFileFormat?,
         ): AudioRecording {
             val codec = resolveCodec(probePrefix(bytes), fileName, explicit)
-            return decodeWhole(codec, bytes)
-        }
-
-        private fun decodeWhole(codec: AudioFileCodec, bytes: ByteArray): AudioRecording {
             val pcm = readErrors { codec.decodeBytes(bytes) }
             return AudioRecording.fromOwnedChunks(format = pcm.format, chunks = pcm.chunks)
         }
@@ -217,17 +210,14 @@ class AudioFileReader(
             return readErrors { codec.readMetadataBytes(bytes) }
         }
 
-        /** Decodes the rest of [source] without closing it; a streaming codec never holds the input whole. */
+        /** Decodes the rest of [source] without closing it or holding the input whole. */
         internal fun decodeSource(
             source: Source,
             fileName: String?,
             explicit: AudioFileFormat?,
         ): AudioRecording = readErrors {
-            when (val opened = openPcm(source, fileName, explicit, recordingChunkBytes)) {
-                is OpenedPcm.Whole -> opened.recording
-                is OpenedPcm.Streaming -> opened.decoder.readAllToDecodedPcm()
-                    .let { AudioRecording.fromOwnedChunks(format = it.format, chunks = it.chunks) }
-            }
+            val pcm = openPcm(source, fileName, explicit, recordingChunkBytes).readAllToDecodedPcm()
+            AudioRecording.fromOwnedChunks(format = pcm.format, chunks = pcm.chunks)
         }
 
         internal fun metadataFromSource(
@@ -252,41 +242,19 @@ class AudioFileReader(
          */
         private fun streamReopenable(fileName: String?, inputBytes: Long?, openSource: () -> Source): AudioFlow {
             val first = readErrors { openSource().use { openPcm(it, fileName, null, streamChunkBytes, inputBytes) } }
-            val decoder = when (first) {
-                is OpenedPcm.Whole -> return first.recording.asAudioFlow()
-                is OpenedPcm.Streaming -> first.decoder
-            }
-            val format = decoder.format
-            return streamingFlow(format, decoder.expectedByteCount) {
+            return streamingFlow(first.format, first.expectedByteCount) {
                 val source = readErrors { openSource() }
-                val reopened = try {
-                    readErrors { openPcm(source, fileName, null, streamChunkBytes, inputBytes) }
-                } catch (e: Throwable) {
-                    source.close()
-                    throw e
-                }
-                if (reopened !is OpenedPcm.Streaming || reopened.decoder.format != format) {
+                val decoder = openPcmOrClose(source, fileName, inputBytes)
+                if (decoder.format != first.format) {
                     source.close()
                     throw AudioFileReadError.InvalidFile("${fileName ?: "Input"} changed since it was opened for streaming")
                 }
-                reopened.decoder to source
+                decoder to source
             }
         }
 
         internal fun streamSource(source: Source, fileName: String?): AudioFlow {
-            val opened = try {
-                readErrors { openPcm(source, fileName, null, streamChunkBytes) }
-            } catch (e: Throwable) {
-                source.close()
-                throw e
-            }
-            val decoder = when (opened) {
-                is OpenedPcm.Whole -> {
-                    source.close()
-                    return opened.recording.asAudioFlow()
-                }
-                is OpenedPcm.Streaming -> opened.decoder
-            }
+            val decoder = openPcmOrClose(source, fileName, inputBytes = null)
             val collected = AtomicBoolean(false)
             return streamingFlow(decoder.format, decoder.expectedByteCount) {
                 check(collected.compareAndSet(expectedValue = false, newValue = true)) {
@@ -381,26 +349,22 @@ class AudioFileReader(
             )
         }
 
-        /**
-         * Resolves the codec from the start of [source] and opens it as a stream, or decodes the
-         * rest of [source] whole if the codec cannot stream. Does not close [source].
-         */
+        /** Resolves the codec from the start of [source] and opens it as a stream. Does not close [source]. */
         private fun openPcm(
             source: Source,
             fileName: String?,
             explicit: AudioFileFormat?,
             chunkBytes: (AudioFormat) -> Int,
             inputBytes: Long? = null,
-        ): OpenedPcm {
-            val codec = resolveCodec(probePrefix(source), fileName, explicit)
-            val decoder = codec.openStream(source, chunkBytes, inputBytes)
-                ?: return OpenedPcm.Whole(decodeWhole(codec, source.readByteArray()))
-            return OpenedPcm.Streaming(decoder)
-        }
+        ): StreamingPcmDecoder =
+            resolveCodec(probePrefix(source), fileName, explicit).openStream(source, chunkBytes, inputBytes)
 
-        private sealed class OpenedPcm {
-            class Streaming(val decoder: StreamingPcmDecoder) : OpenedPcm()
-            class Whole(val recording: AudioRecording) : OpenedPcm()
+        /** [openPcm] for a streamed flow, which owns [source]: closes it if opening fails. */
+        private fun openPcmOrClose(source: Source, fileName: String?, inputBytes: Long?): StreamingPcmDecoder = try {
+            readErrors { openPcm(source, fileName, null, streamChunkBytes, inputBytes) }
+        } catch (e: Throwable) {
+            source.close()
+            throw e
         }
 
         /** Rethrows [AudioFileReadError]s and wraps any other [Exception] in [AudioFileReadError.IO]. */
