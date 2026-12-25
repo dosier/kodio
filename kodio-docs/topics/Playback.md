@@ -90,22 +90,24 @@ FLAC file:
 
 - Up to 64 MB (about 3 minutes of 48 kHz stereo float): the player keeps all
   of it. You can seek anywhere, also ahead of what was decoded so far.
-- Longer audio with a known length (a recording or a decoded file): the player
+- Longer recordings and files, and streamed files of unknown length: the player
   keeps a sliding window of 60 seconds (at most 64 MB) around the play
   position: up to 30 seconds already played and up to 30 seconds ahead.
   Decoding pauses when the window is full and continues as playback frees
   space, so the whole file still plays from the start. You can seek inside the
-  window (for example, back 10 seconds) and ahead of it. Seeking back past the
-  start of the window returns `Unsupported` and playback continues where it
-  was. To start over, call `start()` once playback has finished, or load the
-  audio again. Starting over decodes the audio again from its source: the
-  player collects the `AudioFlow` again from the start, so a flow that can be
-  collected only once (one that reads a one-shot stream) cannot restart:
-  playback ends at once, in `State.Finished` with no audio, or in
-  `State.Error` if collecting the flow again throws. Shorter audio replays from
-  the buffer.
-- Live audio with no known length: the player keeps the most recent 60 seconds
-  and drops older audio. Seeking ahead of the live edge returns `Unsupported`.
+  window (for example, back 10 seconds) and, if the length is known, ahead of
+  it. Seeking back past the start of the window returns `Unsupported` and
+  playback continues where it was.
+- Live audio (any other `AudioFlow` without a `knownByteCount`): the player keeps
+  the most recent 60 seconds and drops older audio. Seeking ahead of the live
+  edge returns `Unsupported`.
+
+To start long audio over, call `start()` once playback has finished, or load it
+again. Its beginning has left the window by then, so the player collects the
+`AudioFlow` again from the start. A flow that can be collected only once cannot
+do that: playback ends at once, in `State.Error` if the flow throws (as one from
+`AudioFileReader.stream(source)` does), else in `State.Finished` with no audio.
+Shorter audio replays from the buffer.
 
 ## Output device selection {id="device"}
 

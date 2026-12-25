@@ -348,7 +348,8 @@ class AudioFileReader(
                 if (item is StreamFailure) throw item.error
                 item as ByteArray
             }
-            return AudioFlow(format, data, knownByteCount)
+            // On demand: also a file of unknown length plays in full, however long it is.
+            return AudioFlow(format, data, knownByteCount, isOnDemand = true)
         }
 
         private class StreamFailure(val error: Throwable)

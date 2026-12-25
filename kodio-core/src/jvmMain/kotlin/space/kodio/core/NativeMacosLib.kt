@@ -149,10 +149,11 @@ object NativeMacosLib {
         )
         macos_playback_session_begin_stream = lookupMethodVoid(
             name = "macos_playback_session_begin_stream",
-            ValueLayout.ADDRESS,
-            ValueLayout.JAVA_INT,
-            ValueLayout.ADDRESS,
-            ValueLayout.JAVA_LONG,
+            ValueLayout.ADDRESS, // session
+            ValueLayout.JAVA_INT, // formatDataSize
+            ValueLayout.ADDRESS, // formatDataPtr
+            ValueLayout.JAVA_LONG, // knownByteCount, -1 if unknown
+            ValueLayout.JAVA_INT, // isOnDemand
         )
         macos_playback_session_append = lookupMethod(
             name = "macos_playback_session_append",

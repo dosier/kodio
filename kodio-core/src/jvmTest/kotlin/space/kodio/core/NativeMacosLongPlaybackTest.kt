@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * JVM → Panama → K/N playback of known-length audio over the buffer cap. The K/N
+ * JVM → Panama → K/N playback of audio that does not fit the buffer. The K/N
  * ingest waits for playback, so while paused the JVM ingest blocks inside the native
  * append. Replacing or stopping the stream must release it (and its producer).
  *
@@ -46,7 +46,7 @@ class NativeMacosLongPlaybackTest {
         val completion = CompletableDeferred<Throwable?>()
     }
 
-    private fun longFlow(producer: Producer): AudioFlow {
+    private fun longFlow(producer: Producer, knownByteCount: Long? = totalBytes): AudioFlow {
         val chunk = ByteArray(format.sampleRate / 10 * format.bytesPerFrame) // 100 ms
         val data = flow {
             var sent = 0L
@@ -56,7 +56,7 @@ class NativeMacosLongPlaybackTest {
                 producer.emitted.addAndGet(chunk.size.toLong())
             }
         }.onCompletion { producer.completion.complete(it) }
-        return AudioFlow(format, data, knownByteCount = totalBytes)
+        return AudioFlow(format, data, knownByteCount, isOnDemand = true)
     }
 
     private fun nativeAvailable(): Boolean =
@@ -78,11 +78,29 @@ class NativeMacosLongPlaybackTest {
         assertTrue(emitted.get() < totalBytes, "ingest must wait for playback, not read everything")
     }
 
-    private suspend fun playPausedUntilBlocked(session: AudioPlaybackSession, producer: Producer) {
-        session.load(longFlow(producer))
+    private suspend fun playPausedUntilBlocked(
+        session: AudioPlaybackSession,
+        producer: Producer,
+        knownByteCount: Long? = totalBytes,
+    ) {
+        session.load(longFlow(producer, knownByteCount))
         session.play()
         session.pause()
         producer.awaitBlocked()
+    }
+
+    /** Regression: a file of unknown length was treated as live, so only its last minute played. */
+    @Test
+    fun unknownLengthOnDemand_ingestWaitsForPlayback() {
+        if (!nativeAvailable()) return
+        runBlocking {
+            val session = SystemAudioSystem.createPlaybackSession(null)
+            try {
+                playPausedUntilBlocked(session, Producer(), knownByteCount = null)
+            } finally {
+                session.release()
+            }
+        }
     }
 
     /** Regression: stop() left the JVM ingest blocked in the native append forever. */

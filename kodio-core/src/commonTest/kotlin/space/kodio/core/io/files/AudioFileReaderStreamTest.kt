@@ -43,6 +43,7 @@ class AudioFileReaderStreamTest {
         val bytes = FlacFixtures.stream(List(4) { FlacFixtures.tinyFrame(it) }, totalSamples = 0)
         val flow = AudioFileReader.stream(bytes)
         assertNull(flow.knownByteCount)
+        assertTrue(flow.isOnDemand, "a player must treat it as a file, not as live audio")
         assertEquals(4L * FlacFixtures.TINY_BLOCK * frameBytes, flow.pcm().size.toLong())
     }
 

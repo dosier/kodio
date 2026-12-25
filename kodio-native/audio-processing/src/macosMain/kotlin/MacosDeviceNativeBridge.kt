@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalNativeApi::class, ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalNativeApi::class, ExperimentalForeignApi::class, InternalKodioApi::class)
 @file:Suppress("FunctionName", "unused")
 
 import kotlinx.cinterop.*
@@ -13,6 +13,7 @@ import space.kodio.core.AudioFlow
 import space.kodio.core.AudioFormat
 import space.kodio.core.AudioPlaybackSession
 import space.kodio.core.AudioRecordingSession
+import space.kodio.core.InternalKodioApi
 import space.kodio.core.SeekResult
 import space.kodio.core.SystemAudioRecordingSystem
 import space.kodio.core.SystemAudioSystem
@@ -243,8 +244,9 @@ private fun createPlaybackSession(device: AudioDevice.Output?): COpaquePointer {
 
 /**
  * Begin a streaming load: [macos_playback_session_append] feeds PCM chunks;
- * [macos_playback_session_end_stream] closes ingest. [knownByteCount] may be -1
- * for unbounded/live content.
+ * [macos_playback_session_end_stream] closes ingest. [knownByteCount] is -1 when the
+ * length is unknown; [isOnDemand] (0 or 1) then says whether appends may block until
+ * playback frees space ([AudioFlow.isOnDemand]) or old audio is dropped (live).
  */
 @CName("macos_playback_session_begin_stream")
 fun macos_playback_session_begin_stream(
@@ -252,6 +254,7 @@ fun macos_playback_session_begin_stream(
     formatDataSize: Int,
     formatDataPtr: CArrayPointer<ByteVar>,
     knownByteCount: Long,
+    isOnDemand: Int,
 ) {
     val handle = sessionPtr.playbackHandle()
     handle.cancelIngest()
@@ -263,6 +266,7 @@ fun macos_playback_session_begin_stream(
         format = format,
         data = channel.receiveAsFlow(),
         knownByteCount = known,
+        isOnDemand = isOnDemand != 0,
     )
     runBlocking { handle.session.load(audioFlow) }
 }

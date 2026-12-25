@@ -364,8 +364,8 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
         // Seek-after-finish / replay from retained buffer: do not re-ingest a cold flow.
         val retainedFormat = transportFormat
         // A buffer truncated by an ingest failure is not replayable: re-ingest instead.
-        // So is a finished ring that no longer holds the start (finite content over
-        // the growable cap): "play again" must restart from offset 0.
+        // So is a finished ring that no longer holds the start (a recording or file that
+        // does not fit the buffer): "play again" must restart from offset 0.
         // Ingest still running for this transport (e.g. play() while paused, with a
         // backpressured ring waiting for the reader) is the same generation: continue
         // from the cursor instead of re-collecting the flow from the start.
@@ -437,6 +437,7 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
                 sink = sink,
                 config = bufferConfig,
                 knownByteCount = known,
+                isOnDemand = playbackAudioFlow.isOnDemand,
             )
             transport = controller
             transportFormat = playbackAudioFlow.format
@@ -453,8 +454,8 @@ abstract class BaseAudioPlaybackSession : AudioPlaybackSession {
 
             ingestJob = scope.launch {
                 runCatching {
-                    // Suspends while a backpressured ring is full (finite content over
-                    // the growable cap), so playback never loses unplayed audio.
+                    // Suspends while a backpressured ring is full (a recording or file that
+                    // does not fit the buffer), so playback never loses unplayed audio.
                     // Live content never waits. stop()/release() cancel it here.
                     playbackAudioFlow.collect { chunk ->
                         controller.appendAwaitingSpace(chunk)

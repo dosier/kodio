@@ -97,15 +97,15 @@ interface AudioPlaybackSession {
      * known-finite content (plays once data arrives). [SeekResult.Unsupported]
      * otherwise; the position does not change.
      *
-     * Known-finite content larger than [PlaybackBufferConfig.maxBytes] (after
-     * conversion to the playback format) is kept in a sliding window of at most
-     * `min(maxBytes, maxDuration)` around the play position: about half of it
-     * already played (so short rewinds work) and half decoded ahead. Decoding
-     * waits when it is that far ahead, so the whole flow plays from the start.
-     * A seek back past the start of [bufferedRange] (audio that already left the
-     * window) returns [SeekResult.Unsupported]; reload the flow to start over.
-     * A seek ahead of what was decoded is accepted and playback resumes once
-     * decoding reaches the target.
+     * A recording or file larger than [PlaybackBufferConfig.maxBytes] (after
+     * conversion to the playback format), or a streamed file of unknown length, is
+     * kept in a sliding window of at most `min(maxBytes, maxDuration)` around the
+     * play position: about half of it already played (so short rewinds work) and
+     * half decoded ahead. Decoding waits when it is that far ahead, so the whole
+     * flow plays from the start. A seek back past the start of [bufferedRange]
+     * (audio that already left the window) returns [SeekResult.Unsupported]; reload
+     * the flow to start over. A seek ahead of what was decoded is accepted if the
+     * length is known, and playback resumes once decoding reaches the target.
      */
     fun seekTo(position: Duration): SeekResult = SeekResult.Unsupported
 

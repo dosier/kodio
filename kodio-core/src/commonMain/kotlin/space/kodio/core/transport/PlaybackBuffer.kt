@@ -35,7 +35,7 @@ internal interface PlaybackBuffer {
     /**
      * Always accepts the whole chunk: growable grows, ring evicts oldest.
      *
-     * The ring itself never waits for the reader. Backpressure for known-finite
+     * The ring itself never waits for the reader. Backpressure for on-demand
      * content lives in [TransportController.appendAwaitingSpace], which only
      * hands the ring as many bytes as fit ahead of the read cursor.
      */

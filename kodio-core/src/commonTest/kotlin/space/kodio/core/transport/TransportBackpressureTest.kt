@@ -23,8 +23,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Ingest backpressure on a ring: known-finite content over the growable cap must
- * play from offset 0 with every byte, while live content keeps evict-oldest.
+ * Ingest backpressure on a ring: on-demand content that does not fit the growable cap
+ * must play from offset 0 with every byte, while live content keeps evict-oldest.
  *
  * 8 kHz mono 16-bit: 16 bytes per millisecond. Ring capacity is 64 bytes (4 ms):
  * ingest keeps [reserve] = 32 bytes (2 ms) behind the cursor and runs at most
@@ -54,10 +54,13 @@ class TransportBackpressureTest {
 
     private fun pattern(from: Long, length: Int) = ByteArray(length) { expected(from + it) }
 
-    private fun controller(knownByteCount: Long?): Pair<TransportController, FakeAudioSink> {
+    private fun controller(
+        knownByteCount: Long?,
+        isOnDemand: Boolean = knownByteCount != null,
+    ): Pair<TransportController, FakeAudioSink> {
         val buffer = PlaybackBuffer(format, knownByteCount = knownByteCount, config = config)
         val sink = FakeAudioSink()
-        return TransportController(buffer, sink, config, knownByteCount) to sink
+        return TransportController(buffer, sink, config, knownByteCount, isOnDemand) to sink
     }
 
     /** Ingests the whole pattern in 48-byte chunks (not a divisor of the capacity). */
@@ -214,6 +217,23 @@ class TransportBackpressureTest {
         // What was buffered is still readable.
         assertEquals(16, transport.feed(16))
         assertContentEquals(pattern(0, 16), sink.writes.single().bytes)
+    }
+
+    /** Regression: on-demand content of unknown length was treated as live and lost its start. */
+    @Test
+    fun unknownLengthOnDemand_ingestWaitsForReader_everyByteFromZero() = runTest {
+        val (transport, sink) = controller(knownByteCount = null, isOnDemand = true)
+        val job = ingest(transport)
+        runCurrent()
+        assertEquals(lookAhead, transport.buffer.writePosition, "ingest fills the look-ahead, then waits")
+
+        assertEquals(SeekResult.Unsupported, transport.seekTo(14.milliseconds), "ahead of ingest, end unknown")
+        assertEquals(SeekResult.Applied, transport.seekTo(1.milliseconds))
+        assertEquals(SeekResult.Applied, transport.seekTo(0.milliseconds))
+
+        drain(transport)
+        job.join()
+        sink.assertContiguousFrom(0L, epoch = transport.seekEpoch)
     }
 
     @Test

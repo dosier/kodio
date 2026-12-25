@@ -18,7 +18,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.Buffer
+import kotlinx.io.readByteArray
+import space.kodio.core.io.AudioSource
 import space.kodio.core.io.files.AudioFileReadError
+import space.kodio.core.io.files.AudioFileReader
+import space.kodio.core.io.files.flac.FlacFixtures
+import space.kodio.core.io.files.wav.writeWav
 import space.kodio.core.transport.AudioSink
 import space.kodio.core.transport.FakeAudioSink
 import space.kodio.core.transport.VirtualClock
@@ -26,12 +32,12 @@ import space.kodio.core.transport.bytesForDuration
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -524,32 +530,6 @@ class TransportPlaybackSessionTest {
         session.release()
     }
 
-    /** A streamed FLAC file that fits the buffer plays from offset 0 to its end. */
-    @Test
-    fun streamedFlac_playsEveryByteFromStart() = runRealTimeTest {
-        val flac = space.kodio.core.io.files.flac.FlacFixtures.multiFrameTiny(100) // 2 s, 64 KB of PCM
-        val expected = space.kodio.core.io.files.AudioFileReader.read(flac).toByteArray()
-        val audio = space.kodio.core.io.files.AudioFileReader.stream(flac)
-        assertEquals(expected.size.toLong(), audio.knownByteCount)
-
-        val session = FakeTransportSession()
-        session.load(audio)
-        session.play()
-        withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
-
-        val writes = session.sink.writes
-        assertEquals(0L, writes.first().mediaByteOffset)
-        var offset = 0L
-        val played = ByteArray(writes.sumOf { it.bytes.size })
-        for (w in writes) {
-            assertEquals(offset, w.mediaByteOffset, "writes must be contiguous")
-            w.bytes.copyInto(played, offset.toInt())
-            offset += w.bytes.size
-        }
-        assertContentEquals(expected, played)
-        session.release()
-    }
-
     // --- Known-finite content over PlaybackBufferConfig.maxBytes (ring + backpressure) ---
 
     private val ringBytes = format.bytesForDuration(1.seconds) // 32 000
@@ -582,18 +562,19 @@ class TransportPlaybackSessionTest {
         return AudioFlow(format, source, knownByteCount = longPcm.size.toLong())
     }
 
-    /** Writes of one seek epoch must be contiguous from [from] and match the source. */
+    /** Writes of one seek epoch must be contiguous from [from] and match [source]. */
     private fun assertPlayedContiguous(
         writes: List<FakeAudioSink.WriteEvent>,
         from: Long,
-        until: Long = longPcm.size.toLong(),
+        source: ByteArray = longPcm,
+        until: Long = source.size.toLong(),
     ) {
         assertTrue(writes.isNotEmpty(), "nothing played")
         assertEquals(from, writes.first().mediaByteOffset, "first sink write offset")
         var next = from
         for (w in writes) {
             assertEquals(next, w.mediaByteOffset, "gap/overlap at $next")
-            val want = longPcm.copyOfRange(w.mediaByteOffset.toInt(), w.mediaByteOffset.toInt() + w.bytes.size)
+            val want = source.copyOfRange(w.mediaByteOffset.toInt(), w.mediaByteOffset.toInt() + w.bytes.size)
             assertTrue(want.contentEquals(w.bytes), "corrupt audio at ${w.mediaByteOffset}")
             next += w.bytes.size
         }
@@ -892,6 +873,56 @@ class TransportPlaybackSessionTest {
         val delivered = ((failAt + 2_999) / 3_000) * 3_000L
         assertPlayedContiguous(session.sink.writes, from = 0L, until = delivered)
         session.release()
+    }
+
+    // --- Files streamed with AudioFileReader.stream() ---
+
+    private val flac = FlacFixtures.multiFrameTiny(100) // 2 s, 64 000 bytes of PCM
+    private val flacPcm = AudioFileReader.read(flac).toByteArray()
+
+    /**
+     * Plays [audio] to the end twice; all of [pcm] must reach the device, in order, both times.
+     * [overCap]: the PCM does not fit the buffer, so decoding must wait for playback.
+     */
+    private suspend fun assertPlaysAndReplaysInFull(audio: AudioFlow, pcm: ByteArray, overCap: Boolean) {
+        val session = FakeTransportSession(if (overCap) overCapConfig else PlaybackBufferConfig())
+        session.load(audio)
+        repeat(2) {
+            val writesBefore = session.sink.writes.size
+            session.holdFeed.value = overCap
+            session.play()
+            if (overCap) {
+                session.awaitIngestWaitingForSpace()
+                session.holdFeed.value = false
+            }
+            withTimeout(10_000) { session.state.first { it is AudioPlaybackSession.State.Finished } }
+            assertPlayedContiguous(session.sink.writes.drop(writesBefore), from = 0L, source = pcm)
+        }
+        session.release()
+    }
+
+    @Test
+    fun streamedFlac_fittingTheBuffer_playsInFull() = runRealTimeTest {
+        assertPlaysAndReplaysInFull(AudioFileReader.stream(flac), flacPcm, overCap = false)
+    }
+
+    @Test
+    fun streamedFlac_overCap_playsInFull() = runRealTimeTest {
+        assertPlaysAndReplaysInFull(AudioFileReader.stream(flac), flacPcm, overCap = true)
+    }
+
+    @Test
+    fun streamedWav_overCap_playsInFull() = runRealTimeTest {
+        val wav = Buffer().also { writeWav(AudioSource.of(format, *longPcm), it) }.readByteArray()
+        assertPlaysAndReplaysInFull(AudioFileReader.stream(wav), longPcm, overCap = true)
+    }
+
+    /** Regression: a file whose header gives no length was treated as live and lost its start. */
+    @Test
+    fun streamedFlac_unknownLength_playsInFull() = runRealTimeTest {
+        val audio = AudioFileReader.stream(flac.copyOf().also { FlacFixtures.setTotalSamples(it, 0) })
+        assertNull(audio.knownByteCount)
+        assertPlaysAndReplaysInFull(audio, flacPcm, overCap = true)
     }
 }
 

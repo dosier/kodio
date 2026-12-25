@@ -433,6 +433,7 @@ internal class NativeMacosAudioPlaybackSession(
             val formatDataSeq = arena.allocate(formatData.size.toLong())
             formatDataSeq.asSlice(0, formatData.size.toLong()).copyFrom(MemorySegment.ofArray(formatData))
             val known = audioFlow.knownByteCount ?: -1L
+            val isOnDemand = if (audioFlow.isOnDemand) 1 else 0
             // invokeExact must be a statement (void call site). As the last
             // expression of this lambda it would be typed as returning Object and
             // throw WrongMethodTypeException against the void downcall handle.
@@ -441,6 +442,7 @@ internal class NativeMacosAudioPlaybackSession(
                 formatData.size,
                 formatDataSeq,
                 known,
+                isOnDemand,
             )
             Unit
         }

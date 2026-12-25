@@ -38,6 +38,7 @@ fun AudioFlow.convertAudio(
             format = targetFormat,
             data = transform { chunk -> emit(converter(chunk)) },
             knownByteCount = mappedKnownBytes,
+            isOnDemand = isOnDemand,
         )
     }
 
@@ -48,6 +49,7 @@ fun AudioFlow.convertAudio(
             format = targetFormat,
             data = transform { chunk -> emit(converter(chunk)) },
             knownByteCount = mappedKnownBytes,
+            isOnDemand = isOnDemand,
         )
     }
 
@@ -179,6 +181,7 @@ fun AudioFlow.convertAudio(
             emit(encoded)
         },
         knownByteCount = mappedKnownBytes,
+        isOnDemand = isOnDemand,
     )
 }
 

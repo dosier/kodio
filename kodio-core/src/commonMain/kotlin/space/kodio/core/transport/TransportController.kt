@@ -27,7 +27,8 @@ private val logger = namedLogger("TransportController")
  *
  * ## Ingest backpressure
  *
- * Known-finite content that does not fit the growable cap gets a
+ * On-demand content ([space.kodio.core.AudioFlow.isOnDemand]: a recording or a file)
+ * that does not fit the growable cap, or whose length is unknown, gets a
  * [PlaybackBufferMode.Ring]. Ingest must then use [appendAwaitingSpace], which
  * never writes past `readCursor + capacity - rewindReserve` and suspends until
  * [feed] (or a forward seek) frees space. The ring therefore never evicts audio
@@ -35,8 +36,8 @@ private val logger = namedLogger("TransportController")
  * the sink. The last `rewindReserve` bytes (half the ring) are kept behind the
  * cursor so short backward seeks still work during playback; the other half is
  * look-ahead.
- * Live/unbounded content (`knownByteCount == null`) keeps evict-oldest: ingest
- * never waits, and a reader that falls behind is clamped forward.
+ * Live content keeps evict-oldest: ingest never waits, and a reader that falls
+ * behind is clamped forward.
  *
  * Seek on a backpressured ring:
  * - inside [PlaybackBuffer.bufferedRange] (about half a ring back, half ahead
@@ -44,6 +45,7 @@ private val logger = namedLogger("TransportController")
  * - ahead of [PlaybackBuffer.writePosition] (up to the expected end): applied as
  *   a pending cursor. Ingest may now run up to `target + capacity - rewindReserve`,
  *   so it keeps decoding; the audio it writes before the target ages out of the ring.
+ *   Without a known length there is no expected end: [SeekResult.Unsupported].
  * - behind the ring start (already evicted): [SeekResult.Unsupported]. The cursor
  *   does not move. Re-reading the source is the session's job, not this class's.
  *
@@ -62,6 +64,8 @@ internal class TransportController(
      * [PlaybackBuffer.writePosition] up to the expected total.
      */
     private val knownByteCount: Long?,
+    /** Whether ingest may be left waiting for the reader; see [space.kodio.core.AudioFlow.isOnDemand]. */
+    isOnDemand: Boolean = knownByteCount != null,
 ) {
     private val readCursorAtomic = AtomicLong(0L)
     private val seekEpochAtomic = AtomicLong(0L)
@@ -72,7 +76,7 @@ internal class TransportController(
 
     /** Ring capacity when ingest must wait for the reader; `null` = never wait. */
     private val backpressureCapacity: Long? =
-        (buffer.mode as? PlaybackBufferMode.Ring)?.capacityBytes?.takeIf { knownByteCount != null }
+        (buffer.mode as? PlaybackBufferMode.Ring)?.capacityBytes?.takeIf { isOnDemand }
 
     /**
      * Bytes ingest leaves behind the read cursor on a backpressured ring (half the
@@ -131,7 +135,7 @@ internal class TransportController(
     val ingestFailure: Throwable?
         get() = ingestFailureRef.load()
 
-    /** `true` when [appendAwaitingSpace] can suspend (known-finite content in a ring). */
+    /** `true` when [appendAwaitingSpace] can suspend (on-demand content in a ring). */
     val hasBackpressure: Boolean
         get() = backpressureCapacity != null
 
