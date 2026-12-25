@@ -164,6 +164,38 @@ class TransportControllerTest {
         assertTrue(transport.isFinished)
     }
 
+    /** Regression: a last chunk that arrived while feed() looked for the end was never played. */
+    @Test
+    fun lastChunkArrivingDuringFeed_isPlayed() {
+        val config = PlaybackBufferConfig(maxBytes = 1L shl 20)
+        val inner = PlaybackBuffer(format, knownByteCount = 32L, config = config)
+        var onWritePositionRead: (() -> Unit)? = null
+        val buffer = object : PlaybackBuffer by inner {
+            override val writePosition: Long
+                get() {
+                    val value = inner.writePosition
+                    onWritePositionRead?.let { ingest ->
+                        onWritePositionRead = null
+                        ingest()
+                    }
+                    return value
+                }
+        }
+        val sink = FakeAudioSink()
+        val transport = TransportController(buffer, sink, config, knownByteCount = 32L)
+        transport.append(ByteArray(16))
+        assertEquals(16, transport.feed())
+
+        onWritePositionRead = {
+            transport.append(ByteArray(16))
+            transport.markIngestComplete()
+        }
+        assertEquals(0, transport.feed(), "read the old end of the buffer: not yet the end of the stream")
+        assertEquals(16, transport.feed())
+        assertEquals(-1, transport.feed())
+        assertEquals(listOf(0L, 16L), sink.writes.map { it.mediaByteOffset })
+    }
+
     @Test
     fun virtualClock_advancesOnInjectedWriteDelay() {
         val sink = FakeAudioSink()

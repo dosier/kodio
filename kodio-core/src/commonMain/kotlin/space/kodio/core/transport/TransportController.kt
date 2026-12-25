@@ -295,10 +295,13 @@ internal class TransportController(
 
         val epoch = seekEpochAtomic.load()
         val cursor = readCursorAtomic.load()
+        // Read before writePosition: ingest completes after its last append. The other way
+        // round, a last chunk that arrives in between would be taken for the end and dropped.
+        val ingestComplete = ingestCompleteAtomic.load()
         val writePos = buffer.writePosition
 
         if (cursor >= writePos) {
-            if (ingestCompleteAtomic.load()) {
+            if (ingestComplete) {
                 finishedAtomic.store(true)
                 return -1
             }

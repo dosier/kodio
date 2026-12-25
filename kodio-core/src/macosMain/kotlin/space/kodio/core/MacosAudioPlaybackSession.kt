@@ -1,6 +1,7 @@
 package space.kodio.core
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import platform.Foundation.NSLock
 import space.kodio.core.MacosAudioQueueProperty.CurrentDevice
 import space.kodio.core.transport.AudioSink
 import space.kodio.core.transport.TransportController
@@ -32,16 +33,18 @@ class MacosAudioPlaybackSession(
     private var outputFormat: AudioFormat? = null
     private var queueStarted: Boolean = false
 
+    /**
+     * Held while the feed thread uses [audioQueue] and while a queue is disposed: stop() and
+     * play() run on the caller's thread and must not free a buffer that is being written.
+     */
+    private val queueLock = NSLock()
+
     override fun useTransportPlayback(): Boolean = true
 
     override suspend fun preparePlayback(format: AudioFormat): AudioFormat {
         logger.debug { "preparePlayback called with format: $format" }
 
-        audioQueue?.let {
-            audioQueue = null
-            it.dispose(inImmediate = true)
-            queueStarted = false
-        }
+        closeQueue()
 
         val playbackFormat = toDevicePlaybackFormat(format)
         outputFormat = playbackFormat
@@ -102,10 +105,9 @@ class MacosAudioPlaybackSession(
         error("MacosAudioPlaybackSession uses transport playback")
     }
 
-    override fun deviceQueuedFrames(): Long {
-        val queue = audioQueue ?: return 0L
+    override fun deviceQueuedFrames(): Long = queueLock.withLock {
         val bpf = (outputFormat?.bytesPerFrame ?: 1).coerceAtLeast(1)
-        return queue.inFlightBytes / bpf
+        (audioQueue?.inFlightBytes ?: 0L) / bpf
     }
 
     override fun readDeviceMediaPosition(
@@ -124,14 +126,21 @@ class MacosAudioPlaybackSession(
         }
     }
 
-    override fun onTransportStopped() {
-        // Called by stop() and load() whether or not a queue is open (and again by
-        // release() after stop()): dispose each queue once.
+    override fun onTransportStopped() = closeQueue()
+
+    /**
+     * Disposes the open queue, if any. Called by stop() and load() whether or not a queue
+     * is open (and again by release() after stop()), so each queue is disposed once.
+     */
+    private fun closeQueue() {
         val queue = audioQueue ?: return
         audioQueue = null
+        // Makes a write that waits for a free buffer return, and with it the lock.
         runCatching { queue.stop(inImmediate = true) }
-        runCatching { queue.dispose(inImmediate = true) }
-        queueStarted = false
+        queueLock.withLock {
+            runCatching { queue.dispose(inImmediate = true) }
+            queueStarted = false
+        }
     }
 
     override suspend fun ensureDeviceReadyForTransport(format: AudioFormat): AudioFormat {
@@ -150,7 +159,7 @@ class MacosAudioPlaybackSession(
             length: Int,
             seekEpoch: Long,
             mediaByteOffset: Long,
-        ) {
+        ): Unit = queueLock.withLock {
             val queue = audioQueue ?: return
             if (length <= 0) return
             // Must block for AudioQueue buffer availability. Transport advances the
@@ -193,5 +202,14 @@ class MacosAudioPlaybackSession(
                 }
             }
         }
+    }
+}
+
+private inline fun <T> NSLock.withLock(block: () -> T): T {
+    lock()
+    try {
+        return block()
+    } finally {
+        unlock()
     }
 }

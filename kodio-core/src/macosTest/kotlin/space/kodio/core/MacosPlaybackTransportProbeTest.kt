@@ -1,9 +1,11 @@
 package space.kodio.core
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertIs
@@ -121,5 +123,25 @@ class MacosPlaybackTransportProbeTest {
         val st = playUntilTerminal(fmt, sinePcm24Stereo(96000, 0.25))
         println("PCM24 result=$st")
         assertIs<AudioPlaybackSession.State.Finished>(st)
+    }
+
+    /** Regression: stop() freed the queue while a write that it had interrupted was still using it. */
+    @Test
+    fun stopDuringAWrite_letsItReturnFirst() = runBlocking {
+        val fmt = AudioFormat(48000, Channels.Stereo, SampleEncoding.PcmInt(IntBitDepth.Sixteen))
+        val silence = ByteArray(48000 * 4)
+        val session = MacosAudioPlaybackSession()
+        repeat(50) {
+            session.preparePlayback(fmt)
+            val sink = session.createAudioSink(fmt)
+            // One second is more than the queue's buffers hold: the write waits for a free one.
+            val write = launch(Dispatchers.Default) {
+                sink.write(silence, 0, silence.size, seekEpoch = 0L, mediaByteOffset = 0L)
+            }
+            delay(5.milliseconds)
+            session.stop()
+            write.join() // using a freed queue throws (or crashes)
+        }
+        session.release()
     }
 }
