@@ -17,17 +17,22 @@ Kodio supports reading and writing audio files in common container formats. The 
 | AIFF / AIFF-C | PCM int (8/16/24/32-bit), IEEE float (`fl32`/`fl64`) | PCM int, IEEE float | `.aiff`, `.aif` |
 | AU     | PCM int (8/16/24/32-bit), IEEE float (32/64-bit) | PCM int, IEEE float | `.au`, `.snd` |
 | MP3    | MPEG-1 Layer III to PCM (decode only) | Not supported | `.mp3` |
+| FLAC   | Lossless, 4 to 32-bit, mono/stereo, to PCM (decode only) | Not supported | `.flac` |
 
-Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFileFormat.Au`, or `AudioFileFormat.Mp3`.
+Specify the format with `AudioFileFormat.Wav`, `AudioFileFormat.Aiff`, `AudioFileFormat.Au`, `AudioFileFormat.Mp3`, or `AudioFileFormat.Flac`.
+
+FLAC decodes to signed little-endian PCM: 16-bit for sources up to 16 bits, 24-bit up to 24 bits, and 32-bit above that. Odd depths such as 12 or 20 bits are scaled up to the next container. FLAC files with more than two channels are rejected with `UnsupportedFormat`, and so are streams whose sample rate, channel count or bit depth changes between frames.
+
+Damaged FLAC frames are decoded as silence of the same length, so the rest of the audio keeps its timing, and a warning is logged. This includes a damaged last frame when the file's own sample count shows exactly one frame missing; a file that simply stops early, such as a partial download, is not padded past the last frame it contains. A file where more than half of the audio is damaged, or where no frame decodes at all, is rejected with `InvalidFile`; decoding stops early once the damaged part clearly outweighs the rest, so a broken file cannot inflate into a huge recording.
 
 ## Format detection {id="detection"}
 
 Loaders probe **magic bytes** first, then fall back to the file name extension. There is no silent default to WAV.
 
 1. Explicit `fileFormat` argument wins.
-2. Otherwise magic-byte sniff (`RIFF`/`WAVE`, `FORM`/`AIFF`/`AIFC`, `.snd`, `ID3` or a validated MPEG frame header).
+2. Otherwise magic-byte sniff: the fixed signatures `RIFF`/`WAVE`, `FORM`/`AIFF`/`AIFC`, `.snd`, `fLaC` and `ID3`, then a validated MPEG frame header. A fixed signature wins over the MPEG frame-header scan, which can also match bytes inside other formats.
 3. Otherwise known extension from `fileName` / path.
-4. Magic wins if it disagrees with the extension.
+4. Magic wins if it disagrees with the extension, with one exception: some taggers prepend an ID3v2 tag to FLAC files, so a file that starts with `ID3` but is named `.flac` is read as FLAC. Without a `.flac` name (for example `AudioFileFormat.detect(bytes)`), such a file is detected as MP3; pass `AudioFileFormat.Flac` to read it.
 5. If still unknown, loaders throw `AudioFileReadError.UnsupportedFormat`. Empty input throws `InvalidFile`.
 
 ```kotlin
@@ -53,7 +58,7 @@ recording.saveAs(Path("my-recording.aiff"), fileFormat = AudioFileFormat.Aiff)
 recording.saveAs(Path("my-recording.au"), fileFormat = AudioFileFormat.Au)
 ```
 
-MP3 encode is not supported and throws `AudioFileWriteError.UnsupportedFormat`.
+MP3 and FLAC encode are not supported and throw `AudioFileWriteError.UnsupportedFormat`.
 
 For more control over the output, use the `AudioFlow` extensions:
 
@@ -123,7 +128,7 @@ See [Audio File Metadata](Metadata.md) for `AudioFileReader.readMetadata()` and 
 : The data is not a valid audio file (for example missing header or corrupt structure).
 
 `AudioFileReadError.UnsupportedFormat`
-: The format could not be detected, or the encoding is not supported (for example ADPCM, or MP3 encode).
+: The format could not be detected, or the encoding is not supported (for example ADPCM, or FLAC with more than two channels).
 
 `AudioFileReadError.IO`
 : A filesystem-level error occurred while reading.
@@ -143,7 +148,7 @@ try {
 ### Write errors {id="write-errors"}
 
 `AudioFileWriteError.UnsupportedFormat`
-: The audio format cannot be written to the target container (for example planar layout to WAV, or any MP3 encode).
+: The audio format cannot be written to the target container (for example planar layout to WAV, or any MP3 or FLAC encode).
 
 `AudioFileWriteError.IO`
 : A filesystem-level error occurred while writing.

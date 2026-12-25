@@ -1,6 +1,5 @@
 package space.kodio.core.io.files
 
-import kotlinx.io.Buffer
 import kotlinx.io.Source
 import kotlinx.io.buffered
 import kotlinx.io.files.FileSystem
@@ -97,20 +96,14 @@ class AudioFileReader(
             explicit: AudioFileFormat?,
         ): AudioRecording {
             val codec = resolveCodec(probePrefix(bytes), fileName, explicit)
-            val source = Buffer().apply { write(bytes) }
-            val audioSource = try {
-                codec.decode(source)
+            val pcm = try {
+                codec.decodeBytes(bytes)
             } catch (e: AudioFileReadError) {
                 throw e
             } catch (e: Exception) {
                 throw AudioFileReadError.IO(e)
             }
-
-            val pcmBytes = audioSource.source.readByteArray()
-            return AudioRecording.fromOwnedChunks(
-                format = audioSource.format,
-                chunks = listOf(pcmBytes)
-            )
+            return AudioRecording.fromOwnedChunks(format = pcm.format, chunks = pcm.chunks)
         }
 
         internal fun metadataFromBytes(
@@ -119,9 +112,8 @@ class AudioFileReader(
             explicit: AudioFileFormat?,
         ): AudioFileMetadata {
             val codec = resolveCodec(probePrefix(bytes), fileName, explicit)
-            val source = Buffer().apply { write(bytes) }
             return try {
-                codec.readMetadata(source)
+                codec.readMetadataBytes(bytes)
             } catch (e: AudioFileReadError) {
                 throw e
             } catch (e: Exception) {

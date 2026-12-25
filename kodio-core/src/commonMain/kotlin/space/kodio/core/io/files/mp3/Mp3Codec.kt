@@ -18,14 +18,11 @@ internal object Mp3Codec : AudioFileCodec {
     override val extensions: Set<String> = setOf("mp3")
     override val canEncode: Boolean = false
 
+    /** The frame-sync scan can match random bytes inside WAV/FLAC/... headers, so exact signatures win. */
+    override val hasExactMagic: Boolean = false
+
     override fun matchesMagic(prefix: ByteArray): Boolean {
-        if (prefix.size >= 3 &&
-            prefix[0] == 'I'.code.toByte() &&
-            prefix[1] == 'D'.code.toByte() &&
-            prefix[2] == '3'.code.toByte()
-        ) {
-            return true
-        }
+        if (startsWithId3(prefix)) return true
         // Scan prefix for a validated MPEG frame header (not bare 0xFFE sync).
         val limit = minOf(prefix.size - FRAME_HEADER_BYTES, MAGIC_PROBE_SCAN_BYTES)
         for (i in 0..limit) {
@@ -36,9 +33,18 @@ internal object Mp3Codec : AudioFileCodec {
 
     override fun readMetadata(source: Source): AudioFileMetadata = readMp3Metadata(source)
 
+    override fun readMetadataBytes(bytes: ByteArray): AudioFileMetadata = readMp3MetadataBytes(bytes)
+
     override fun decode(source: Source): AudioSource = readMp3(source)
 
     override fun encode(from: AudioSource, to: Sink) {
         throw AudioFileWriteError.UnsupportedFormat("MP3 encoding is not supported")
     }
 }
+
+/** Whether [bytes] start with an ID3v2 tag. */
+internal fun startsWithId3(bytes: ByteArray): Boolean =
+    bytes.size >= 3 &&
+        bytes[0] == 'I'.code.toByte() &&
+        bytes[1] == 'D'.code.toByte() &&
+        bytes[2] == '3'.code.toByte()

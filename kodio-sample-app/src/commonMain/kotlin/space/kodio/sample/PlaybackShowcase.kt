@@ -79,7 +79,7 @@ import space.kodio.sample.icons.SampleIcons
 import kotlin.time.Duration
 
 /** Supported picker extensions for decode + metadata. */
-internal val AudioPickerExtensions = listOf("wav", "wave", "aiff", "aif", "au", "snd", "mp3")
+internal val AudioPickerExtensions = listOf("wav", "wave", "aiff", "aif", "au", "snd", "mp3", "flac")
 
 private data class LoadedAudioFile(
     val fileName: String,
@@ -179,7 +179,7 @@ private fun PlaybackShowcaseContent() {
     ) {
         SampleScreenHeader(
             title = "File playback",
-            subtitle = "Decode WAV / AIFF / AU / MP3 and inspect container metadata.",
+            subtitle = "Decode WAV / AIFF / AU / MP3 / FLAC and inspect container metadata.",
         )
 
         DeviceSelector(
@@ -320,9 +320,9 @@ private fun EmptyDropPane(
                 )
                 Text(
                     if (platformKind == PlatformKind.Desktop) {
-                        "WAV · AIFF · AU · MP3  ·  or drag and drop a file here"
+                        "WAV · AIFF · AU · MP3 · FLAC  ·  or drag and drop a file here"
                     } else {
-                        "WAV · AIFF · AU · MP3"
+                        "WAV · AIFF · AU · MP3 · FLAC"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -725,6 +725,14 @@ private fun TechnicalBlock(
                 )
                 SampleMetaRow("vbr", if (enc.vbr) "true" else "false")
                 SampleMetaRow("mpeg", "MPEG-${enc.mpegVersion} L${enc.layer}")
+            }
+            is AudioEncodingInfo.Compressed.Flac -> {
+                SampleMetaRow(
+                    "bitrate",
+                    enc.bitrate?.let { "${it / 1000} kbps" } ?: "unknown",
+                )
+                SampleMetaRow("bit_depth", "${enc.bitsPerSample}-bit")
+                SampleMetaRow("pcm_size", formatFileSize(pcmBytes))
             }
             is AudioEncodingInfo.Pcm -> {
                 SampleMetaRow("pcm_size", formatFileSize(pcmBytes))
