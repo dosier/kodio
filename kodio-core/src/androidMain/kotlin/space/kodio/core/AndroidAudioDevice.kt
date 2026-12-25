@@ -2,19 +2,14 @@ package space.kodio.core
 
 import android.media.AudioDeviceInfo
 
-internal fun AudioDeviceInfo.toInputDevice(): AudioDevice.Input = AudioDevice.Input(
-    id = this.id.toString(),
-    name = this.productName.toString() + " (${getTypeName(type)})",
-    formatSupport = AudioFormatSupport.Unknown // Android doesn't have a simple query API for this
-)
-
 internal fun AudioDeviceInfo.toOutputDevice(): AudioDevice.Output = AudioDevice.Output(
     id = this.id.toString(),
     name = this.productName.toString() + " (${getTypeName(type)})",
     formatSupport = AudioFormatSupport.Unknown
 )
 
-internal fun getTypeName(type: Int): String {
+@InternalKodioApi
+fun getTypeName(type: Int): String {
     return when (type) {
         0 -> "UNKNOWN"
         1 -> "BUILTIN_EARPIECE"

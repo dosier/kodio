@@ -2,12 +2,16 @@ package space.kodio.compose
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import space.kodio.core.AudioError
 import space.kodio.core.AudioFlow
 import space.kodio.core.AudioPlaybackSession
 import space.kodio.core.AudioQuality
@@ -18,9 +22,12 @@ import space.kodio.core.SeekResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Logic tests for [PlayerState] seek / scrub transport UI stability.
@@ -207,7 +214,29 @@ class PlayerStateSeekTest {
         assertTrue(session.seekCalled)
         assertFalse(session.stopCalled, "transport Unsupported must not stop/reload")
         assertEquals(loadsBefore, session.loadCount)
+        assertEquals(0f, state.progress, absoluteTolerance = 0.001f, "rejected seek must not move the scrubber")
+    }
+
+    /** Regression: a rejected seek froze the scrubber at the target while audio kept playing. */
+    @Test
+    fun transportUnsupportedWhilePlaying_scrubberKeepsFollowingPosition() = runTest(UnconfinedTestDispatcher()) {
+        val session = ControllablePlaybackSession(nativeSeek = false, publishTransportBuffer = true)
+        val state = playerState(session)
+        state.loadAsync(testRecording(seconds = 10))
+        state.playAsync()
+        assertTrue(state.isPlaying)
+
+        session.positionFlow.value = 5.seconds
+        advanceTimeBy(60.milliseconds)
         assertEquals(0.5f, state.progress, absoluteTolerance = 0.001f)
+
+        state.seekToAsync(0.1f) // behind the transport window -> Unsupported
+        assertEquals(0.5f, state.progress, absoluteTolerance = 0.001f, "scrubber must stay at the real position")
+        assertTrue(state.isPlaying)
+
+        session.positionFlow.value = 6.seconds
+        advanceTimeBy(60.milliseconds)
+        assertEquals(0.6f, state.progress, absoluteTolerance = 0.001f, "progress ticker must keep running")
     }
 
     @Test
@@ -226,6 +255,36 @@ class PlayerStateSeekTest {
         assertEquals(0.4f, state.progress, absoluteTolerance = 0.001f)
     }
 
+    @Test
+    fun loadFailureWithAudioErrorSetsErrorInsteadOfThrowing() = runTest(UnconfinedTestDispatcher()) {
+        // AudioError extends Throwable, not Exception, so it must still land in `error`.
+        val session = ControllablePlaybackSession()
+        session.loadFailure = AudioError.DeviceError("device busy")
+        val state = playerState(session)
+
+        state.loadAsync(testRecording())
+
+        assertIs<AudioError.DeviceError>(state.error)
+        assertFalse(state.isLoading)
+        assertFalse(state.isReady)
+    }
+
+    @Test
+    fun cancelledLoadDoesNotLeaveStateLoading() = runTest(UnconfinedTestDispatcher()) {
+        val session = ControllablePlaybackSession()
+        session.loadGate = CompletableDeferred()
+        val state = playerState(session)
+
+        val load = launch { state.loadAsync(testRecording()) }
+        runCurrent()
+        assertTrue(state.isLoading)
+
+        load.cancelAndJoin()
+
+        assertFalse(state.isLoading, "a cancelled load must not keep the play button disabled")
+        assertNull(state.error, "cancellation is not an error")
+    }
+
     private fun TestScope.playerState(session: ControllablePlaybackSession): PlayerState {
         return PlayerState(
             scope = backgroundScope,
@@ -235,10 +294,11 @@ class PlayerStateSeekTest {
         )
     }
 
-    private fun testRecording(): AudioRecording {
+    private fun testRecording(seconds: Int? = null): AudioRecording {
         // Enough PCM for non-trivial seek windows (16-bit mono Standard).
         val format = AudioQuality.Standard.format
-        val bytes = ByteArray(format.bytesPerFrame * 200) { (it % 17).toByte() }
+        val frames = if (seconds != null) format.sampleRate * seconds else 200
+        val bytes = ByteArray(format.bytesPerFrame * frames) { (it % 17).toByte() }
         return AudioRecording.fromPcmBytes(format, bytes)
     }
 }
@@ -265,6 +325,9 @@ private class ControllablePlaybackSession(
     )
     override val bufferedRange: StateFlow<BufferedRange> = _bufferedRange
 
+    val positionFlow = MutableStateFlow(Duration.ZERO)
+    override val position: StateFlow<Duration> = positionFlow
+
     override val supportsTransportSeek: Boolean
         get() = nativeSeek || publishTransportBuffer
 
@@ -282,6 +345,9 @@ private class ControllablePlaybackSession(
     /** When set, [load] suspends until the deferred completes (seek mid-gap). */
     var loadGate: CompletableDeferred<Unit>? = null
 
+    /** When set, [load] throws this after [loadGate]. */
+    var loadFailure: Throwable? = null
+
     /** When set, [play] suspends until the deferred completes (play→pause race). */
     var playGate: CompletableDeferred<Unit>? = null
 
@@ -294,6 +360,7 @@ private class ControllablePlaybackSession(
 
     override suspend fun load(audioFlow: AudioFlow) {
         loadGate?.await()
+        loadFailure?.let { throw it }
         loadCount++
         _audioFlow.value = audioFlow
         _state.value = AudioPlaybackSession.State.Ready

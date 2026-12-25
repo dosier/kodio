@@ -69,6 +69,7 @@ import space.kodio.core.AudioDevice
 import space.kodio.core.AudioQuality
 import space.kodio.core.AudioRecording
 import space.kodio.core.Kodio
+import space.kodio.core.listInputDevices
 import space.kodio.core.security.AudioPermissionManager
 import space.kodio.sample.icons.SampleIcons
 

@@ -16,7 +16,7 @@ group = "space.kodio"
 
 kodioPublishing {
     artifactId = "core"
-    description = "A multiplatform library for audio recording and playback"
+    description = "A multiplatform library for audio playback, formats and file I/O"
 }
 
 kotlin {
@@ -61,6 +61,10 @@ kotlin {
     }
 
     sourceSets {
+        all {
+            languageSettings.optIn("space.kodio.core.InternalKodioApi")
+            languageSettings.optIn("kotlin.experimental.ExperimentalObjCRefinement")
+        }
         commonMain {
             dependencies {
                 implementation(libs.kotlinx.coroutines.core)
@@ -74,11 +78,6 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.test)
             }
         }
-        androidMain {
-            dependencies {
-                implementation(libs.androidx.core.ktx)
-            }
-        }
         webMain {
             dependencies {
                 implementation(libs.kotlin.browser.v202575)
@@ -87,8 +86,18 @@ kotlin {
     }
 }
 
+// recording calls core's @InternalKodioApi helpers, some of them inline, so it
+// only works against the core it was built with. recording already requires
+// that core; this constraint makes core pull recording up to its own version
+// too, so whichever of the two a consumer bumps, Gradle resolves both to one
+// version.
+dependencies {
+    constraints {
+        add("commonMainApi", "space.kodio:recording:${property("kodio.version")}")
+    }
+}
+
 val nativeLibsDir = "space/kodio/core/natives"
-val nativePermissionsProject = project(":kodio-native:audio-permissions")
 val nativeProcessingProject = project(":kodio-native:audio-processing")
 
 // macOS native targets can only be cross-compiled on macOS hosts. On Linux/Windows
@@ -96,42 +105,22 @@ val nativeProcessingProject = project(":kodio-native:audio-processing")
 // the macOS dylib build. Skip those dependencies & copy steps when off-host.
 // See: https://github.com/dosier/kodio/issues/15
 val isMacOsHost = org.gradle.internal.os.OperatingSystem.current().isMacOsX
-val isWindowsHost = org.gradle.internal.os.OperatingSystem.current().isWindows
 
 tasks.named<Copy>("jvmProcessResources") {
     if (isMacOsHost) {
-        dependsOn(
-            nativePermissionsProject.tasks.named("macosArm64Binaries"),
-            nativeProcessingProject.tasks.named("macosArm64Binaries"),
-        )
-    }
-    if (isWindowsHost) {
-        dependsOn(nativePermissionsProject.tasks.named("mingwX64Binaries"))
+        dependsOn(nativeProcessingProject.tasks.named("macosArm64Binaries"))
     }
 
-    fun permissions(target: String) =
-        nativePermissionsProject.layout.buildDirectory.dir("bin/$target/audiopermissionsReleaseShared")
     fun processing(target: String) =
         nativeProcessingProject.layout.buildDirectory.dir("bin/$target/audioprocessingReleaseShared")
 
     if (isMacOsHost) {
-        from(permissions("macosArm64")) {
-            include("libaudiopermissions.dylib")
-            into("$nativeLibsDir/macos-aarch64")
-        }
         from(processing("macosArm64")) {
             include("libaudioprocessing.dylib")
             into("$nativeLibsDir/macos-aarch64")
         }
     }
-    if (isWindowsHost) {
-        from(permissions("mingwX64")) {
-            include("audiopermissions.dll")
-            into("$nativeLibsDir/windows-x86-64")
-        }
-    }
 }
-
 
 // Memory tests measure retained heap as most desktop apps see it: G1 with 1 MB regions (heaps
 // under 4 GB), where any array of 512 KiB or more is a "humongous" object with its own regions.

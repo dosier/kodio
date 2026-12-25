@@ -33,6 +33,7 @@
 
 ```kotlin
 import space.kodio.core.Kodio
+import space.kodio.core.record
 import kotlin.time.Duration.Companion.seconds
 
 suspend fun main() {
@@ -54,11 +55,20 @@ dependencies {
     // Core library (required)
     implementation("space.kodio:core:0.3.0")
     
-    // Optional: Compose state holders and waveform
+    // Recording and microphone permissions (needed to record)
+    implementation("space.kodio:recording:0.3.0")
+    
+    // Optional: Compose PlayerState and AudioWaveform (playback only)
     implementation("space.kodio.extensions:compose:0.3.0")
     
-    // Optional: Material 3 UI components
+    // Optional: Compose RecorderState (brings recording)
+    implementation("space.kodio.extensions:compose-recording:0.3.0")
+    
+    // Optional: Material 3 PlayAudioButton and ErrorDialog (playback only)
     implementation("space.kodio.extensions:compose-material3:0.3.0")
+    
+    // Optional: Material 3 RecordAudioButton and AudioPermissionButton (brings recording)
+    implementation("space.kodio.extensions:compose-material3-recording:0.3.0")
     
     // Optional: Audio transcription (OpenAI Whisper)
     implementation("space.kodio.extensions:transcription:0.3.0")

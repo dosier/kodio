@@ -148,10 +148,15 @@ class Player(
     }
 
     /**
-     * Attempts a platform-native seek to [position].
+     * Seeks to [position].
      *
-     * @return [SeekResult.Applied] if applied natively; [SeekResult.Unsupported]
-     * if the session cannot seek in-place (use a PCM window fallback).
+     * @return [SeekResult.Applied] if the seek was applied. [SeekResult.Unsupported]
+     * if it could not be; the position does not change. When [supportsTransportSeek]
+     * is `true` (every built-in session), that means the target is outside
+     * [bufferedRange]: for long known-length audio, more than about half a buffer
+     * window behind the play position (see [AudioPlaybackSession.seekTo] and
+     * [PlaybackBufferConfig]); reload to start over. Otherwise the session has no
+     * in-place seek, and callers may fall back to reloading a clipped PCM window.
      */
     fun seekTo(position: Duration): SeekResult = session.seekTo(position)
 

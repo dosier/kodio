@@ -1,6 +1,7 @@
 package space.kodio.core.io
 
 import kotlinx.cinterop.BetaInteropApi
+import space.kodio.core.InternalKodioApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.addressOf
@@ -62,7 +63,9 @@ internal fun AVAudioConverter.convertSimple(
 }
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-internal fun AVAudioConverter.convert(buffer: AVAudioPCMBuffer, targetFormat: AVAudioFormat): AVAudioPCMBuffer {
+@InternalKodioApi
+@kotlin.native.HiddenFromObjC
+fun AVAudioConverter.convert(buffer: AVAudioPCMBuffer, targetFormat: AVAudioFormat): AVAudioPCMBuffer {
     // Calculate the expected output buffer size based on the sample rate ratio
     val sampleRateRatio = targetFormat.sampleRate / buffer.format.sampleRate
     val outputFrameCapacity = (buffer.frameCapacity.toDouble() * sampleRateRatio).toUInt()
@@ -84,7 +87,9 @@ internal fun AVAudioConverter.convert(buffer: AVAudioPCMBuffer, targetFormat: AV
 }
 
 @OptIn(ExperimentalForeignApi::class)
-internal fun AVAudioPCMBuffer.toByteArray(): ByteArray? {
+@InternalKodioApi
+@kotlin.native.HiddenFromObjC
+fun AVAudioPCMBuffer.toByteArray(): ByteArray? {
     val buffer = audioBufferList?.pointed?.mBuffers?.pointed
     val streamDescription = format.streamDescription ?: return null
     val dataSize = frameLength.toInt() * streamDescription.pointed.mBytesPerFrame.toInt()

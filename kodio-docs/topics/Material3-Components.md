@@ -7,7 +7,10 @@
 <p><b>Pre-built UI</b>: Material 3 buttons and dialogs for audio recording and playback, driven by <code>RecorderState</code> and <code>PlayerState</code>.</p>
 </tldr>
 
-The `compose-material3` module provides ready-to-use Material 3 components that wrap `RecorderState` and `PlayerState` from the `compose` module.
+Kodio provides ready-to-use Material 3 components that wrap `PlayerState` and `RecorderState`. They come in two artifacts:
+
+- `compose-material3`: `PlayAudioButton` and `ErrorDialog`. Playback only; it does not include `recording`.
+- `compose-material3-recording`: `RecordAudioButton` and `AudioPermissionButton`. It includes `compose-material3`, `compose-recording` and `recording`.
 
 ## Add the dependency {id="dependency"}
 
@@ -15,22 +18,30 @@ The `compose-material3` module provides ready-to-use Material 3 components that 
 <tab title="Version Catalog">
 
 ```kotlin
+// Playback and errors
 implementation(libs.kodio.compose.material3)
+// Recording (includes the line above)
+implementation(libs.kodio.compose.material3.recording)
 ```
 
 </tab>
 <tab title="Direct">
 
 ```kotlin
+// Playback and errors
 implementation("space.kodio.extensions:compose-material3:%kodio-version%")
+// Recording (includes the line above)
+implementation("space.kodio.extensions:compose-material3-recording:%kodio-version%")
 ```
 
 </tab>
 </tabs>
 
-You also need the `compose` module for `rememberRecorderState()` and `rememberPlayerState()`.
+`rememberPlayerState()` comes from `compose` and `rememberRecorderState()` from `compose-recording`; both arrive with the artifacts above.
 
 ## RecordAudioButton {id="record-button"}
+
+Requires `compose-material3-recording`.
 
 A recording button with optional live waveform, permission handling, and error dialog:
 
@@ -72,6 +83,8 @@ The button shows:
 Errors are shown via `ErrorDialog` when `state.error` is set.
 
 ## AudioPermissionButton {id="permission-button"}
+
+Requires `compose-material3-recording`.
 
 An icon button that reflects microphone permission state and requests access when needed:
 

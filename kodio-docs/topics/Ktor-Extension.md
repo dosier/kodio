@@ -39,6 +39,8 @@ client.close()
 
 `AudioFlow.sendOverWebSocket` opens the socket, sends the format header, forwards every chunk as a binary frame, and closes cleanly.
 
+`Kodio.recorder` comes from the `space.kodio:recording` artifact, which this module does not include. Add it to the client that records (see [Maven coordinates](#install)).
+
 For an already-open session, use `AudioFlow.sendInto(session)`.
 
 ## Receive an AudioFlow on the server {id="receive-server"}
@@ -99,9 +101,12 @@ for status.
 ```kotlin
 dependencies {
     implementation("space.kodio.extensions:ktor:%kodio-version%")
+    // Only if you stream from the microphone
+    implementation("space.kodio:recording:%kodio-version%")
 }
 ```
 
 This module declares `kodio-core`, `ktor-client-core`, and
-`ktor-client-websockets` as `api` dependencies. Bring your own engine
+`ktor-client-websockets` as `api` dependencies. It does not bring
+`recording`. Bring your own engine
 (`ktor-client-cio`, `ktor-client-darwin`, `ktor-client-js`, and so on).

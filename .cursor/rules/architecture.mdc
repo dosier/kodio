@@ -2,6 +2,7 @@
 description: Kodio KMP audio library architecture, module boundaries, and development patterns
 globs:
   - "kodio-core/src/**/*.kt"
+  - "kodio-recording/src/**/*.kt"
   - "kodio-extensions/**/*.kt"
   - "kodio-native/**/*.kt"
   - "kodio-sample-app/**/*.kt"
@@ -14,9 +15,12 @@ alwaysApply: false
 
 | Module | Purpose | Package |
 |--------|---------|---------|
-| `kodio-core` | Core audio API (recording, playback, devices, formats, file I/O) | `space.kodio.core` |
-| `kodio-extensions/compose` | Compose UI integration (`RecorderState`, `PlayerState`, `AudioWaveform`) | `space.kodio.compose` |
-| `kodio-extensions/compose-material3` | Material 3 audio UI components | `space.kodio.compose.material3` |
+| `kodio-core` | Core audio API (playback, output devices, formats, file I/O) | `space.kodio.core` |
+| `kodio-recording` | Recording (`Recorder`, recording sessions, permission managers, input devices). Depends on `kodio-core` | `space.kodio.core` |
+| `kodio-extensions/compose` | Compose playback UI (`PlayerState`, `AudioWaveform`). No recording dependency | `space.kodio.compose` |
+| `kodio-extensions/compose-recording` | Compose recording state (`RecorderState`). Depends on `compose` and `kodio-recording` | `space.kodio.compose` |
+| `kodio-extensions/compose-material3` | Material 3 playback and error components (`PlayAudioButton`, `ErrorDialog`) | `space.kodio.compose.material3` |
+| `kodio-extensions/compose-material3-recording` | Material 3 recording components (`RecordAudioButton`, `AudioPermissionButton`). Depends on `compose-material3` and `compose-recording` | `space.kodio.compose.material3` |
 | `kodio-extensions/ktor` | Ktor WebSocket streaming of `AudioFlow` | `space.kodio.extensions.ktor` |
 | `kodio-extensions/transcription` | Audio transcription via OpenAI Whisper | `space.kodio.transcription` |
 | `kodio-native/audio-permissions` | Platform permission handling | `space.kodio.native.permissions` |
@@ -54,6 +58,7 @@ src/
 - `Kodio.record()` / `Kodio.play()` are convenience one-shot methods
 - `Kodio.listInputDevices()` / `Kodio.listOutputDevices()`
 - `Kodio.microphonePermission` exposes permission state
+- The `Kodio` object is in `kodio-core`. `recorder`, `record`, `listInputDevices` and `microphonePermission` are extension functions in `kodio-recording`
 
 ### Layer 2: High-Level, `Recorder` / `Player`
 - Wraps sessions with simplified start/stop/toggle/release lifecycle
@@ -65,9 +70,10 @@ src/
 - State machines: `Idle → Recording → Stopped` / `Idle → Ready → Playing ⇄ Paused → Finished`
 - Exposes `StateFlow<State>` and `StateFlow<AudioFlow?>`
 
-### Layer 4: System, `AudioSystem` (expect/actual)
+### Layer 4: System, `AudioSystem` / `AudioRecordingSystem` (expect/actual)
 - Factory for sessions and device enumeration
-- `SystemAudioSystem` singleton per platform
+- `SystemAudioSystem` (playback, in `kodio-core`) and `SystemAudioRecordingSystem` (recording, in `kodio-recording`), one singleton each per platform
+- Helpers that `kodio-recording` needs from `kodio-core` are public behind `@InternalKodioApi`
 
 ## Key Types
 
@@ -80,17 +86,21 @@ src/
 
 ## Compose Extension Patterns
 
-- `RecorderState` / `PlayerState` - `@Composable` state holders wrapping `Recorder` / `Player`
+- `PlayerState` - `@Composable` state holder wrapping `Player` (compose module)
 - `AudioWaveform` - real-time waveform visualizer composable (compose module)
+- `RecorderState` - `@Composable` state holder wrapping `Recorder` (compose-recording module)
 
 ### Material 3 Components (compose-material3)
 
-Components are driven by `RecorderState` and `PlayerState`:
+- `PlayAudioButton(state: PlayerState)` - play/pause toggle
+- `ErrorDialog(error: AudioError)` - displays `AudioError` from state holders
+
+### Material 3 Recording Components (compose-material3-recording)
+
+Driven by `RecorderState`:
 
 - `RecordAudioButton(state: RecorderState)` - record toggle with permission handling
-- `PlayAudioButton(state: PlayerState)` - play/pause toggle
 - `AudioPermissionButton(state: RecorderState)` - microphone permission request
-- `ErrorDialog(error: AudioError)` - displays `AudioError` from state holders
 
 ## Development Rules
 

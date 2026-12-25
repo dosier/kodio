@@ -1,13 +1,34 @@
 [//]: # (title: RecorderState)
 
 <show-structure for="chapter" depth="2"/>
-<primary-label ref="compose"/>
+<primary-label ref="compose-recording"/>
 
 <tldr>
 <p><b>Compose state holder</b> for recording with automatic permission handling, live waveform data, and reactive UI updates.</p>
 </tldr>
 
 `RecorderState` is a Compose state holder for recording UIs. It handles recording lifecycle, permission requests, error states, and provides live amplitude data for waveform visualizations.
+
+## Add the dependency {id="dependency"}
+
+`RecorderState` lives in its own artifact, `compose-recording`, so that playback-only apps using `compose` don't link any microphone API. It brings `compose` and `recording` with it.
+
+<tabs>
+<tab title="Version Catalog">
+
+```kotlin
+implementation(libs.kodio.compose.recording)
+```
+
+</tab>
+<tab title="Direct">
+
+```kotlin
+implementation("space.kodio.extensions:compose-recording:%kodio-version%")
+```
+
+</tab>
+</tabs>
 
 ## Basic usage {id="basic"}
 

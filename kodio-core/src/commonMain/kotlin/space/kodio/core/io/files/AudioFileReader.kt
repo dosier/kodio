@@ -74,9 +74,9 @@ class AudioFileReader(
      *
      * [AudioFlow.knownByteCount] is the PCM length the header announces, or null if it does
      * not say. For WAV, AIFF and AU it is exactly the whole sample frames the file holds, also
-     * when the header gives no length or one past the end of the file. The flow never emits more: a file that decodes to more fails (after the announced
-     * part), unless the excess is at most one second (a stray frame), which is dropped. A damaged or cut file
-     * can decode to less.
+     * when the header gives no length or one past the end of the file. The flow never emits more:
+     * a file that decodes to more fails (after the announced part), unless the excess is at most
+     * one second (a stray frame), which is dropped. A damaged or cut file can decode to less.
      *
      * Damage found while decoding is concealed or reported as for [read], but the error is
      * thrown from the flow, after the chunks before it were emitted; a player then ends in
@@ -88,10 +88,8 @@ class AudioFileReader(
      * decoded whole by this call, and the flow then emits the decoded recording
      * ([AudioRecording.asAudioFlow]).
      *
-     * **Long files:** the player's transport buffer holds at most `PlaybackBufferConfig.maxBytes`
-     * (64 MB) or `maxDuration` (60 s) of PCM by default, and does not yet make the decoder wait
-     * while it is full. Until that is fixed in the playback transport, a streamed file whose PCM
-     * exceeds 64 MB (or, when no length is known, 60 s) plays only its last part.
+     * A long file plays from start to end: once the player's buffer is full, decoding waits for
+     * playback. That buffer limits how far back [space.kodio.core.AudioPlaybackSession.seekTo] can go.
      *
      * @throws AudioFileReadError.InvalidFile if the file is not a valid audio file.
      * @throws AudioFileReadError.UnsupportedFormat if the audio encoding is not supported.
